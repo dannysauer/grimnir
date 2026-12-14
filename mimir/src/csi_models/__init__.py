@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from .engine import get_engine, get_session_factory, init_engine
+from .client_header import CLIENT_HEADER
+from .engine import create_session_factory, get_engine, get_session_factory, init_engine
 from .migrate import run_migrations
 from .models import (
     Base,
@@ -24,6 +25,7 @@ from .models import (
 # import from ``csi_models.features`` directly.
 
 __all__ = [
+    "CLIENT_HEADER",
     "Base",
     "CsiSample",
     "CurrentPrediction",
@@ -35,6 +37,7 @@ __all__ = [
     "TrainingDaemon",
     "TrainingJob",
     "TrainingSample",
+    "create_session_factory",
     "get_engine",
     "get_session_factory",
     "init_engine",

@@ -980,6 +980,9 @@
 'use strict';
 
 const API = window.location.origin;
+// Freki rejects state-changing requests that don't carry this header, which
+// keeps other web pages in this browser from changing Grimnir.
+const CLIENT_HEADERS = { 'X-Grimnir-Client': 'hlidskjalf' };
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
 // escHtml protects HTML text and attribute contexts only. Never interpolate
@@ -1530,7 +1533,7 @@ async function leaveRoom() {
     }
     const res = await fetch(`${API}/api/labels`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
       body: JSON.stringify({ room: liveRoom, time_start, time_end, occupants, notes }),
       signal: controller.signal,
     });
@@ -1623,7 +1626,7 @@ async function submitLabel() {
   try {
     const res = await fetch(`${API}/api/labels`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
       body: JSON.stringify({ room, time_start, time_end, occupants, notes }),
     });
     if (!res.ok) {
@@ -1673,7 +1676,7 @@ function renderLabels(labels) {
 
 async function deleteLabel(id) {
   try {
-    const res = await fetch(`${API}/api/labels/${id}`, { method: 'DELETE' });
+    const res = await fetch(`${API}/api/labels/${id}`, { method: 'DELETE', headers: CLIENT_HEADERS });
     if (res.ok) { toast('Label deleted', 'ok'); loadLabels(); }
   } catch (_) {}
 }
@@ -1787,7 +1790,7 @@ async function saveRoomName(oldName) {
   try {
     const res = await fetch(`${API}/api/rooms/${encodeURIComponent(oldName)}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: newName }),
     });
     if (!res.ok) { toast((await res.json()).detail ?? 'Error', 'warn'); return; }
@@ -1803,7 +1806,7 @@ async function updateRoomFloor(name, floor) {
   try {
     const res = await fetch(`${API}/api/rooms/${encodeURIComponent(name)}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
       body: JSON.stringify({ floor: f }),
     });
     if (!res.ok) { toast((await res.json()).detail ?? 'Error', 'warn'); return; }
@@ -1818,7 +1821,7 @@ async function addRoom() {
   try {
     const res = await fetch(`${API}/api/rooms`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, floor }),
     });
     if (!res.ok) { toast((await res.json()).detail ?? 'Error', 'warn'); return; }
@@ -1830,7 +1833,7 @@ async function addRoom() {
 
 async function deleteRoom(name) {
   try {
-    const res = await fetch(`${API}/api/rooms/${encodeURIComponent(name)}`, { method: 'DELETE' });
+    const res = await fetch(`${API}/api/rooms/${encodeURIComponent(name)}`, { method: 'DELETE', headers: CLIENT_HEADERS });
     if (res.status === 409) { toast((await res.json()).detail ?? 'Room in use', 'warn'); return; }
     if (!res.ok)            { toast('Error deleting room', 'warn'); return; }
     toast(`"${name}" deleted`, 'ok');
@@ -1979,7 +1982,7 @@ async function submitJob() {
   try {
     const res = await fetch(`${API}/api/training-jobs`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (!res.ok) {
@@ -1998,7 +2001,7 @@ async function submitJob() {
 
 async function cancelJob(id) {
   try {
-    const res = await fetch(`${API}/api/training-jobs/${id}/cancel`, { method: 'POST' });
+    const res = await fetch(`${API}/api/training-jobs/${id}/cancel`, { method: 'POST', headers: CLIENT_HEADERS });
     if (res.ok) { toast('job cancelled', 'ok'); loadJobs(); }
     else        { toast(`HTTP ${res.status}`, 'warn'); }
   } catch (e) { toast(e.message ?? 'Network error', 'warn'); }
@@ -2039,7 +2042,7 @@ function renderModels(models) {
 
 async function activateModel(id) {
   try {
-    const res = await fetch(`${API}/api/models/${id}/activate`, { method: 'POST' });
+    const res = await fetch(`${API}/api/models/${id}/activate`, { method: 'POST', headers: CLIENT_HEADERS });
     if (res.ok) { toast(`model #${id} active`, 'ok'); loadModels(); loadPrediction(); }
     else        { toast(`HTTP ${res.status}`, 'warn'); }
   } catch (e) { toast(e.message ?? 'Network error', 'warn'); }

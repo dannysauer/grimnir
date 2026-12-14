@@ -47,6 +47,10 @@ or automation consumers read dashboard/API state from Freki.
 
 ## Required Database
 
+Grimnir needs PostgreSQL 13 or newer with the TimescaleDB extension, 2.11 or
+newer. CI tests PostgreSQL 17 with TimescaleDB 2.32.1. Older versions might
+work, but aren't tested.
+
 Set `DATABASE_URL` to a PostgreSQL URL that uses the asyncpg SQLAlchemy driver:
 
 ```text
@@ -63,9 +67,8 @@ numbered SQL migrations.
 
 The target database must either already have the `timescaledb` extension
 installed, or the configured database role must be able to run
-`CREATE EXTENSION timescaledb`. On PostgreSQL 12 and TimescaleDB 2.11, fully
-automatic first boot commonly requires an elevated role unless the extension is
-preinstalled by an administrator.
+`CREATE EXTENSION timescaledb`. Fully automatic first boot commonly requires an
+elevated role unless an administrator preinstalls the extension.
 
 Recommended bootstrap, with the extension installed by a database administrator
 before the runtime role is used by Grimnir:
@@ -239,6 +242,14 @@ published OCI chart instead.
 
 - Freki still needs broader dashboard/API authentication before exposure beyond
   a trusted network.
+- State-changing API requests need an `X-Grimnir-Client` header. It keeps web
+  pages in a household browser from changing Grimnir, but any program on the
+  network can send it. Scripts that write to the API must send it too.
+- By default no site may show Freki in a frame. To embed the dashboard in a
+  Home Assistant iframe panel, set `FRAME_ANCESTORS` to Home Assistant's
+  origin, such as `https://ha.example.com`: in `.env` for Compose, or under
+  `freki.env` in Helm values. List exact origins only: Freki refuses `*`,
+  wildcard hosts, and bare schemes such as `https:`, and won't start with one.
 - `MODEL_UPLOAD_SHARED_SECRET` protects model upload writes when configured.
 - `ML_CONTROL_SHARED_SECRET` protects Nornir daemon and job-control writes when
   configured.

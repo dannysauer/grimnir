@@ -20,6 +20,11 @@ document records the stable product surface and integration behavior.
 When `FRONTEND_DIR` exists, Freki mounts it at `/` with FastAPI `StaticFiles` and
 HTML index fallback enabled.
 
+Freki sends no CORS headers, so a browser page served from another origin
+can't read its responses. The dashboard is served by Freki itself and isn't
+affected. Server-side clients such as Völva, Nornir, and Home Assistant don't
+use CORS.
+
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | GET | `/` | None | Hlidskjalf dashboard shell from `hlidskjalf/index.html`. |
@@ -27,6 +32,31 @@ HTML index fallback enabled.
 | GET | `/openapi.json` | None | Generated Freki OpenAPI schema. |
 | GET | `/docs` | None | Generated Swagger UI. |
 | GET | `/redoc` | None | Generated ReDoc UI. |
+
+## Client Header
+
+Every request under `/api/` other than `GET`, `HEAD`, or `OPTIONS` must carry
+an `X-Grimnir-Client` header naming the client. Freki answers `403` without it.
+The dashboard sends `hlidskjalf`, Nornir sends `nornir`, and Völva sends
+`volva`. Reads don't need it.
+
+A script that changes Grimnir sends the header too:
+
+```bash
+curl -fsS -X POST http://freki.example.com/api/rooms \
+  -H 'X-Grimnir-Client: my-script' \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "office", "floor": 1}'
+```
+
+In the Swagger UI at `/docs`, use **Authorize** and enter any client name
+before trying a write; the page keeps it across reloads. The generated
+OpenAPI schema declares the header as the `GrimnirClient` scheme on every
+operation that needs it.
+
+The header isn't authentication. It makes a browser ask before sending a
+cross-origin request, and Freki never says yes, so web pages can't change
+Grimnir. See [Require a client header](adrs/2026-12-12-require-client-header.md).
 
 ## Service Endpoints
 
@@ -100,7 +130,7 @@ the same environment variable is configured for the daemon.
 | GET | `/api/models/active` | None | Returns active model metadata or `404` when no model is active. |
 | GET | `/api/models/{model_id}/data` | None | Downloads the raw serialized model bytes as `application/octet-stream`. |
 | POST | `/api/models` | `multipart/form-data`: `name`, `metrics` JSON string, `feature_config` JSON string, optional `training_job_id`, `model_data` file | Uploads a trained model. Validates JSON and feature config. |
-| POST | `/api/models/{model_id}/activate` | None | Atomically marks one model active and clears the previous active model. |
+| POST | `/api/models/{model_id}/activate` | None | Atomically marks one model active and clears the previous active model. Returns `503` if another activation holds the lock for more than a few seconds. |
 
 ## Predictions
 
@@ -148,6 +178,7 @@ debugging API or stream behavior:
 | Service | Variable | Default | Behavior |
 |---------|----------|---------|----------|
 | Freki | `FRONTEND_DIR` | `/app/frontend` | Directory mounted at `/` when it exists. |
+| Freki | `FRAME_ANCESTORS` | empty | Space-separated sites allowed to show Freki in a frame, such as `https://ha.example.com`. Empty means none: responses carry `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`. With a list, only the CSP header is sent. Exact origins only: wildcards and bare schemes are refused, and an invalid value stops Freki at startup. |
 | Freki | `ORPHAN_CHECK_INTERVAL_S` | `60` | Poll interval for the training-job orphan reaper. |
 | Freki | `ORPHAN_TIMEOUT_S` | `300` | Running-job heartbeat age before the reaper marks it failed. |
 | Freki | `CSI_STREAM_INTERVAL_MS` | `200` | Poll interval for `/api/csi-stream`; values below 50 ms are clamped to 50 ms. |

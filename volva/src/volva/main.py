@@ -40,6 +40,7 @@ from contextlib import asynccontextmanager
 import httpx
 import structlog
 import uvicorn
+from csi_models.client_header import CLIENT_HEADER
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -99,6 +100,19 @@ async def _update_model_gauges(holder: ModelHolder, stop: asyncio.Event) -> None
             continue
 
 
+def make_freki_client(base_url: str) -> httpx.AsyncClient:
+    """Build the HTTP client Völva uses for every call to Freki.
+
+    It names Völva in the ``X-Grimnir-Client`` header, which Freki requires on
+    the prediction publish.
+    """
+    return httpx.AsyncClient(
+        base_url=base_url,
+        timeout=httpx.Timeout(10.0),
+        headers={CLIENT_HEADER: "volva"},
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     log.info("volva.starting", freki=FREKI_URL, window_size=WINDOW_SIZE)
@@ -113,7 +127,7 @@ async def lifespan(app: FastAPI):
     # download, prediction publish) so a hung connection can't wedge a loop.
     # The SSE consumer needs an unbounded read, so predict.stream_loop passes
     # its own read=None timeout on the /api/csi-stream request.
-    app.state.http = httpx.AsyncClient(base_url=FREKI_URL, timeout=httpx.Timeout(10.0))
+    app.state.http = make_freki_client(FREKI_URL)
 
     def _mark_degraded(task: asyncio.Task) -> None:
         # A lifespan task should only finish when stop_event is set. If one

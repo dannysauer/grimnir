@@ -32,10 +32,11 @@ import structlog
 import uvicorn
 from csi_models import get_engine, init_engine, run_migrations
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from .client_guard import ClientHeaderMiddleware, declare_client_header_in_openapi
+from .frame_guard import FrameGuardMiddleware, validate_frame_ancestors
 from .orphan_reaper import reaper_loop
 from .routers import (
     csi_stream,
@@ -55,6 +56,10 @@ HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8000"))
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "info")
 FRONTEND_DIR = os.environ.get("FRONTEND_DIR", "/app/frontend")
+# Sites allowed to show Freki in a frame; empty means none. Checked here so a
+# bad value stops the process: uvicorn would otherwise log the error at startup
+# and serve 500s.
+FRAME_ANCESTORS = validate_frame_ancestors(os.environ.get("FRAME_ANCESTORS", ""))
 
 _log_level_int = getattr(logging, LOG_LEVEL.upper(), logging.INFO)
 _shared_processors = [
@@ -111,14 +116,18 @@ async def lifespan(app: FastAPI):
     log.info("backend.stopped")
 
 
-app = FastAPI(title="CSI Localization API", version="0.1.0", lifespan=lifespan)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+app = FastAPI(
+    title="CSI Localization API",
+    version="0.1.0",
+    lifespan=lifespan,
+    # Keep the client header entered through /docs' Authorize button across reloads.
+    swagger_ui_parameters={"persistAuthorization": True},
 )
+app.add_middleware(ClientHeaderMiddleware)
+# Added after the client guard so it wraps it, and its 403s get the headers too.
+app.add_middleware(FrameGuardMiddleware, frame_ancestors=FRAME_ANCESTORS)
+declare_client_header_in_openapi(app)
+
 
 app.include_router(stream.router, prefix="/api")
 app.include_router(csi_stream.router, prefix="/api/csi-stream")

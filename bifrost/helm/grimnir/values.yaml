@@ -33,8 +33,8 @@ database:
   #   postgresql+asyncpg://csi_user@db.example.com:5432/csi
   # For fully automatic first boot on a fresh database, this role must also
   # be able to create the TimescaleDB extension (`CREATE EXTENSION timescaledb`).
-  # On PostgreSQL 12 / TimescaleDB 2.11, that typically means an elevated role
-  # unless the extension is preinstalled in the target database. Prefer
+  # That typically means an elevated role unless the extension is
+  # preinstalled in the target database. Prefer
   # preinstalling TimescaleDB and using a least-privilege runtime role.
   url: ""
   # Optional: reference an existing Secret instead of creating one.
@@ -155,6 +155,9 @@ freki:
     periodSeconds: 10
 
   # Extra environment variables for the freki container.
+  # FRAME_ANCESTORS lists the sites allowed to show Freki in a frame, such as a
+  # Home Assistant iframe panel: FRAME_ANCESTORS: "https://ha.example.com".
+  # Unset, no site may frame it.
   env:
     HOST: "0.0.0.0"
     LOG_LEVEL: "info"

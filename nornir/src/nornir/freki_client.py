@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
+from csi_models.client_header import CLIENT_HEADER
 
 ML_CONTROL_SECRET_HEADER = "X-Grimnir-ML-Control-Secret"  # pragma: allowlist secret
 MODEL_UPLOAD_SECRET_HEADER = "X-Grimnir-Model-Upload-Secret"  # pragma: allowlist secret
@@ -42,6 +43,7 @@ class FrekiClient:
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             timeout=timeout_s,
+            headers={CLIENT_HEADER: "nornir"},
         )
         self._ml_control_shared_secret = ml_control_shared_secret or None
         self._model_upload_shared_secret = model_upload_shared_secret or None
