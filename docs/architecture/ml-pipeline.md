@@ -41,9 +41,10 @@ failed by the orphan reaper, keeps training and still uploads its model
 
 ## Labels
 
-A label is a time range, a room, and an occupant count. Training uses only
-the room name. The occupant count includes pets and never reaches the trainer
-([#14](https://github.com/dannysauer/grimnir/issues/14)). `empty` is an
+A label is a time range, a room, a count of people, and a count of pets.
+Training uses only the room name. Neither count reaches the trainer
+([#14](https://github.com/dannysauer/grimnir/issues/14)), and the people count
+on labels saved before migration `009` may include pets. `empty` is an
 ordinary room name, not a separate "nobody here" state.
 
 ## Features

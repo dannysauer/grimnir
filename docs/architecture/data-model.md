@@ -30,7 +30,7 @@ missing migrations `003` and `005`, so don't rely on them
 | `csi_samples` | hypertable | One row per CSI packet: receiver, transmitter MAC, RSSI, channel, bandwidth, amplitude and phase arrays, and a nullable room `label`. |
 | `csi_variance_1min` | continuous aggregate | Per-minute sample count, average RSSI, and RSSI standard deviation for each receiver, for the dashboard charts. |
 | `rooms` | table | The rooms a label may name, with a floor number. The room name is the primary key. |
-| `labels` | table | Time ranges a person marked as "this room, this many occupants", with optional notes. |
+| `labels` | table | Time ranges a person marked as "this room, this many people, this many pets", with optional notes. |
 | `training_samples` | hypertable | A copy of every labeled `csi_samples` row, with no retention policy. |
 | `training_daemons` | table | One row per Nornir instance, updated by its heartbeat. |
 | `training_jobs` | table | The job queue: spec, status, claiming daemon, claim token, heartbeat, and error. |
@@ -62,9 +62,11 @@ Once the raw samples have expired there is nothing to rebuild from, so
 deleting or correcting a label older than 14 days erases its training rows
 ([#105](https://github.com/dannysauer/grimnir/issues/105)).
 
-A label says one thing about a time range: a room name and an occupant count.
-It can't say who was there, whether an occupant was a pet, or what they were
-doing ([#14](https://github.com/dannysauer/grimnir/issues/14)).
+A label says one thing about a time range: a room name, a count of people in
+`occupants`, and a count of pets in `pet_count`. Labels saved before migration
+`009` have a `pet_count` of 0, and their `occupants` may include pets. A label
+can't say who was there, put people in different rooms, or say what they were
+doing ([#107](https://github.com/dannysauer/grimnir/issues/107)).
 
 ## Retention and compression
 
