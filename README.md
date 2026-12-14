@@ -56,8 +56,9 @@ these docs. `CLAUDE.md` imports it.
 
 - 1 ESP32-S3 running Huginn as the transmitter.
 - 2 or more ESP32-S3 boards running Muninn as receivers.
-- PostgreSQL with TimescaleDB on a reachable server. The shipped Compose and
-  Helm deployments expect the database to be external.
+- PostgreSQL 13 or newer with TimescaleDB on a reachable server. The shipped
+  Compose and Helm deployments expect the database to be external. Older
+  PostgreSQL versions might work, but aren't tested.
 - Docker Compose for standalone deployment, or a Kubernetes cluster for the
   Helm deployment.
 

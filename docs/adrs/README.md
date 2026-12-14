@@ -21,3 +21,5 @@ written down, the record says so instead of guessing.
 | 2026-04-19 | [Pin GitHub Actions to full release tags](2026-04-19-pin-actions-to-release-tags.md) | Accepted |
 | 2026-11-15 | [Pin GitHub Actions to commit SHAs](2026-11-15-pin-actions-to-commit-shas.md) | Proposed |
 | 2026-11-27 | [Defer authentication for the proof of concept, behind one seam](2026-11-27-defer-authentication.md) | Accepted |
+| 2026-12-12 | [Require a client header on state-changing API requests](2026-12-12-require-client-header.md) | Accepted |
+| 2026-12-14 | [Deny framing by default, with an allowlist for embedding](2026-12-14-deny-framing-by-default.md) | Accepted |

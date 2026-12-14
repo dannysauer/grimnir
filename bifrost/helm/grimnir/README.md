@@ -44,7 +44,8 @@ helm show chart oci://ghcr.io/dannysauer/charts/grimnir
 
 - Kubernetes cluster with a load-balancer path that ESP32 Muninn receivers can
   reach on UDP port 5005.
-- PostgreSQL with TimescaleDB. The chart does not install a database.
+- PostgreSQL 13 or newer with TimescaleDB. The chart does not install a
+  database. Older PostgreSQL versions might work, but aren't tested.
 - Container image pull access to `ghcr.io/dannysauer/grimnir/*`.
 - Optional Prometheus Operator CRDs when `prometheus.serviceMonitor.enabled` is
   set.
