@@ -23,7 +23,7 @@ from starlette.types import Receive, Scope, Send  # noqa: E402
 @pytest.fixture
 async def client() -> httpx.AsyncClient:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://freki.test") as http:
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as http:
         yield http
 
 
@@ -75,7 +75,7 @@ async def _guard_rejects(method: str, path: str) -> bool:
 
     guarded = ClientHeaderMiddleware(downstream)
     transport = httpx.ASGITransport(app=guarded)
-    async with httpx.AsyncClient(transport=transport, base_url="http://freki.test") as http:
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as http:
         response = await http.request(method.upper(), re.sub(r"\{[^}]+\}", "1", path))
     return response.status_code == 403 and not reached
 
@@ -102,7 +102,7 @@ async def test_openapi_keeps_servers_under_a_root_path() -> None:
     app.openapi_schema = None
     try:
         transport = httpx.ASGITransport(app=app, root_path="/grimnir")
-        async with httpx.AsyncClient(transport=transport, base_url="http://freki.test") as http:
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as http:
             schema = (await http.get("/grimnir/openapi.json")).json()
         assert {"url": "/grimnir"} in schema.get("servers", [])
         assert OPENAPI_SCHEME in schema["components"]["securitySchemes"]

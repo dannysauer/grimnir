@@ -245,6 +245,13 @@ published OCI chart instead.
 - State-changing API requests need an `X-Grimnir-Client` header. It keeps web
   pages in a household browser from changing Grimnir, but any program on the
   network can send it. Scripts that write to the API must send it too.
+- Freki answers only to IP addresses, `localhost`, and the host names in
+  `ALLOWED_HOSTS`, and returns `400` for any other `Host`. That stops a web
+  page from using DNS rebinding to get past the `X-Grimnir-Client` check. If
+  you open the dashboard by a name such as `grimnir.lan`, add it: in `.env`
+  for Compose, or under `freki.allowedHosts` in Helm values. Compose always
+  adds `freki`, and Helm adds the Service's in-cluster names and the ingress
+  hosts, so Völva, Nornir, probes, and Prometheus need nothing.
 - By default no site may show Freki in a frame. To embed the dashboard in a
   Home Assistant iframe panel, set `FRAME_ANCESTORS` to Home Assistant's
   origin, such as `https://ha.example.com`: in `.env` for Compose, or under

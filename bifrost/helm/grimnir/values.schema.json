@@ -45,6 +45,10 @@
       "type": "integer",
       "minimum": 0
     },
+    "clusterDomain": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$"
+    },
     "database": {
       "type": "object",
       "additionalProperties": false,
@@ -208,6 +212,14 @@
         },
         "readinessProbe": {
           "$ref": "#/definitions/probe"
+        },
+        "allowedHosts": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(\\*|(\\*\\.)?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*\\.?)$"
+          }
         },
         "env": {
           "$ref": "#/definitions/envMap"

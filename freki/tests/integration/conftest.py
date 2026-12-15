@@ -74,6 +74,6 @@ async def client(
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
-        transport=transport, base_url="http://freki.test", headers={CLIENT_HEADER: "tests"}
+        transport=transport, base_url="http://127.0.0.1", headers={CLIENT_HEADER: "tests"}
     ) as http:
         yield http

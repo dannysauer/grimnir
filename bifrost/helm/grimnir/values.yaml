@@ -27,6 +27,10 @@ imagePullSecrets: []
 # 3 is sufficient for most deployments and avoids accumulation on active clusters.
 revisionHistoryLimit: 3
 
+# -- The cluster's DNS domain. Freki answers to its Service's full name under
+# this domain.
+clusterDomain: cluster.local
+
 # -- Database connection (required)
 database:
   # Connection URL — must use the asyncpg driver prefix:
@@ -153,6 +157,13 @@ freki:
   readinessProbe:
     initialDelaySeconds: 30
     periodSeconds: 10
+
+  # Host names Freki answers to, besides IP addresses and localhost, which
+  # always work. The chart already adds the Service's in-cluster names and the
+  # ingress hosts. Add any other name you open the dashboard by, such as
+  # "grimnir.lan". "*.example.com" allows every name under example.com, and
+  # "*" turns the check off. Freki rejects other names to stop DNS rebinding.
+  allowedHosts: []
 
   # Extra environment variables for the freki container.
   # FRAME_ANCESTORS lists the sites allowed to show Freki in a frame, such as a

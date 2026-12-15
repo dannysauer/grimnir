@@ -179,6 +179,7 @@ debugging API or stream behavior:
 |---------|----------|---------|----------|
 | Freki | `FRONTEND_DIR` | `/app/frontend` | Directory mounted at `/` when it exists. |
 | Freki | `FRAME_ANCESTORS` | empty | Space-separated sites allowed to show Freki in a frame, such as `https://ha.example.com`. Empty means none: responses carry `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`. With a list, only the CSP header is sent. Exact origins only: wildcards and bare schemes are refused, and an invalid value stops Freki at startup. |
+| Freki | `ALLOWED_HOSTS` | empty | Comma-separated host names Freki answers to, besides IP addresses and `localhost`, which always work. `*.example.com` allows every name under `example.com`, and `*` turns the check off. Any other `Host` gets `400`. Names only: an entry with a port, a scheme, or a wildcard anywhere but the front stops Freki at startup. Compose always adds `freki`; Helm adds the Service's in-cluster names and the ingress hosts. |
 | Freki | `ORPHAN_CHECK_INTERVAL_S` | `60` | Poll interval for the training-job orphan reaper. |
 | Freki | `ORPHAN_TIMEOUT_S` | `300` | Running-job heartbeat age before the reaper marks it failed. |
 | Freki | `CSI_STREAM_INTERVAL_MS` | `200` | Poll interval for `/api/csi-stream`; values below 50 ms are clamped to 50 ms. |

@@ -30,7 +30,7 @@ def _app(frame_ancestors: str) -> FastAPI:
 
 async def _get(frame_ancestors: str, path: str = "/page") -> httpx.Response:
     transport = httpx.ASGITransport(app=_app(frame_ancestors))
-    async with httpx.AsyncClient(transport=transport, base_url="http://freki.test") as http:
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as http:
         return await http.get(path)
 
 
@@ -85,7 +85,7 @@ async def test_streamed_response_gets_the_headers() -> None:
         return StreamingResponse(chunks(), media_type="text/event-stream")
 
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://freki.test") as http:
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as http:
         response = await http.get("/stream")
 
     assert response.text == "data: 1\n\ndata: 2\n\n"

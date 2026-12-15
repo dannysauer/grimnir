@@ -18,6 +18,9 @@ Environment variables:
   ORPHAN_TIMEOUT_S           training job heartbeat timeout (default 300)
   CSI_STREAM_INTERVAL_MS     /api/csi-stream poll interval (default 200)
   CSI_STREAM_MAX_BATCH       /api/csi-stream max rows per tick (default 200)
+  ALLOWED_HOSTS              comma-separated host names to answer to, besides
+                             IP addresses and localhost; * turns the check off
+  FRAME_ANCESTORS            space-separated sites allowed to frame Freki
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 from .client_guard import ClientHeaderMiddleware, declare_client_header_in_openapi
 from .frame_guard import FrameGuardMiddleware, validate_frame_ancestors
+from .host_guard import HostGuardMiddleware, parse_allowed_hosts
 from .orphan_reaper import reaper_loop
 from .routers import (
     csi_stream,
@@ -60,6 +64,9 @@ FRONTEND_DIR = os.environ.get("FRONTEND_DIR", "/app/frontend")
 # bad value stops the process: uvicorn would otherwise log the error at startup
 # and serve 500s.
 FRAME_ANCESTORS = validate_frame_ancestors(os.environ.get("FRAME_ANCESTORS", ""))
+# Host names Freki answers to, besides IP addresses and localhost. Checked here
+# for the same reason as FRAME_ANCESTORS.
+ALLOWED_HOSTS = parse_allowed_hosts(os.environ.get("ALLOWED_HOSTS", ""))
 
 _log_level_int = getattr(logging, LOG_LEVEL.upper(), logging.INFO)
 _shared_processors = [
@@ -124,7 +131,10 @@ app = FastAPI(
     swagger_ui_parameters={"persistAuthorization": True},
 )
 app.add_middleware(ClientHeaderMiddleware)
-# Added after the client guard so it wraps it, and its 403s get the headers too.
+# Each middleware added wraps the ones before it. The host guard runs before
+# the client guard, and the frame guard wraps both so their errors get its
+# headers too.
+app.add_middleware(HostGuardMiddleware, allowed_hosts=ALLOWED_HOSTS)
 app.add_middleware(FrameGuardMiddleware, frame_ancestors=FRAME_ANCESTORS)
 declare_client_header_in_openapi(app)
 
