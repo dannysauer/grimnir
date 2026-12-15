@@ -12,9 +12,11 @@ The rule comes from docs/adrs/2026-11-15-pin-actions-to-commit-shas.md. Each
   the workflows used when the record was accepted, with nothing after it on
   the line. #83 converts them and then empties the set.
 
-The file is parsed as YAML, so flow mappings, quoted keys and every nesting
-level are checked. A ``uses`` value that isn't a plain string, such as a
-number or a list, is a violation.
+The file is parsed as YAML, so flow mappings, quoted keys and aliases are
+checked. Only ``jobs.<id>.uses``, ``jobs.<id>.steps[].uses`` and
+``runs.steps[].uses`` are action references; a ``uses`` key elsewhere, such
+as an environment variable, is ignored. A ``uses`` value that isn't a plain
+string, such as a number or a list, is a violation.
 
 Usage: ``python scripts/check_action_pins.py FILE...``. Prints one line per
 violation and exits 1 if there are any.
@@ -46,34 +48,58 @@ LEGACY_TAG_REFS = frozenset(
 
 _ACTION = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*"
 _SHA_PIN = re.compile(rf"{_ACTION}@[0-9a-f]{{40}}")
-_VERSION_COMMENT = re.compile(r"\s*#\s*v?[0-9]+\.[0-9]+\.[0-9]+\s*")
+_VERSION_COMMENT = re.compile(r"#\s*v?[0-9]+\.[0-9]+\.[0-9]+\s*")
 _DOCKER = re.compile(r"docker://[^\s@]+@sha256:[0-9a-f]{64}")
 
 
-def _uses_nodes(node: yaml.Node) -> Iterator[yaml.Node]:
-    """Yield the value node of every ``uses`` key under ``node``."""
-    seen: set[int] = set()
-    stack = [node]
-    while stack:
-        current = stack.pop()
-        if id(current) in seen:
-            continue
-        seen.add(id(current))
-        if isinstance(current, yaml.MappingNode):
-            for key, value in current.value:
-                if isinstance(key, yaml.ScalarNode) and key.value == "uses":
-                    yield value
-                stack.extend((key, value))
-        elif isinstance(current, yaml.SequenceNode):
-            stack.extend(current.value)
+def _get(node: yaml.Node | None, key: str) -> yaml.Node | None:
+    """Return the value for ``key`` in a mapping node, or None."""
+    if not isinstance(node, yaml.MappingNode):
+        return None
+    for key_node, value in node.value:
+        if isinstance(key_node, yaml.ScalarNode) and key_node.value == key:
+            return value
+    return None
+
+
+def _step_uses(steps: yaml.Node | None) -> Iterator[yaml.Node]:
+    """Yield the ``uses`` value of each step in a steps sequence."""
+    if isinstance(steps, yaml.SequenceNode):
+        for step in steps.value:
+            uses = _get(step, "uses")
+            if uses is not None:
+                yield uses
+
+
+def _uses_nodes(document: yaml.Node) -> Iterator[yaml.Node]:
+    """Yield every ``uses`` value that names an action or reusable workflow.
+
+    That's ``jobs.<id>.uses`` and ``jobs.<id>.steps[].uses`` in a workflow,
+    and ``runs.steps[].uses`` in a composite action. A ``uses`` key anywhere
+    else, such as an environment variable, isn't an action reference.
+    """
+    jobs = _get(document, "jobs")
+    if isinstance(jobs, yaml.MappingNode):
+        for _, job in jobs.value:
+            uses = _get(job, "uses")
+            if uses is not None:
+                yield uses
+            yield from _step_uses(_get(job, "steps"))
+    yield from _step_uses(_get(_get(document, "runs"), "steps"))
+
+
+# A YAML comment starts with "#" after whitespace. In a flow mapping, closing
+# brackets and commas can sit between the value and the comment.
+_COMMENT = re.compile(r"\s(#.*)$")
 
 
 def _comment_after(lines: Sequence[str], node: yaml.Node) -> str:
-    """Return the text on the node's last line after the node ends."""
+    """Return the comment on the line where ``node`` ends, or ``""``."""
     mark = node.end_mark
     if mark.line >= len(lines):
         return ""
-    return lines[mark.line][mark.column :]
+    match = _COMMENT.search(lines[mark.line][mark.column :])
+    return match.group(1) if match else ""
 
 
 def ref_is_allowed(ref: str, trailing: str) -> bool:
@@ -81,8 +107,7 @@ def ref_is_allowed(ref: str, trailing: str) -> bool:
 
     Args:
         ref: The parsed ``uses`` value.
-        trailing: The rest of the source line after the value, which holds
-            any comment.
+        trailing: The comment on the line where the value ends, or ``""``.
 
     Returns:
         True if the value is a local path, a SHA pin with a version comment,

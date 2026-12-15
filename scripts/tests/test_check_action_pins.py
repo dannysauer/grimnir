@@ -44,6 +44,8 @@ def _steps(*lines: str) -> str:
         "- uses: actions/checkout@v6.0.2",
         "- run: |\n          echo uses: actions/checkout@main",
         "# - uses: actions/checkout@v4",
+        f"- {{uses: actions/checkout@{_SHA}}} # v6.0.2",
+        "- env: {uses: test}",
     ],
 )
 def test_allowed_steps_pass(step: str) -> None:
@@ -79,6 +81,15 @@ def test_disallowed_steps_fail(step: str, ref: str | None) -> None:
     assert violations[0][0] == 6
     if ref is not None:
         assert violations[0][1] == ref
+
+
+def test_uses_keys_outside_action_fields_are_ignored() -> None:
+    text = (
+        "on:\n  workflow_dispatch:\n    inputs:\n      uses: {description: x}\n"
+        "jobs:\n  uses:\n    runs-on: ubuntu-latest\n    env:\n      uses: test\n"
+        "    steps:\n      - run: echo\n"
+    )
+    assert pins.find_violations(text) == []
 
 
 def test_nested_flow_sequence_is_checked() -> None:
