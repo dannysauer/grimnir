@@ -82,3 +82,10 @@ guess either blocks the dashboard or lets pages through.
 The dashboard would fetch a token and send it back on every change. It's the
 standard fix for cookie-authenticated sites, but Freki has no sessions, so a
 token adds state for no gain over a fixed header.
+
+## Corrections
+
+- 2026-12-15: Freki now checks the `Host` header, which closes the
+  DNS-rebinding gap described under Consequences. See
+  [Answer only to known host names](2026-12-15-check-host-header.md). The
+  decision is unchanged.

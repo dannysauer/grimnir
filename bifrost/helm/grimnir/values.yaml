@@ -141,6 +141,7 @@ freki:
     #   nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     annotations: {}
 
+    # Freki answers to these hosts automatically; see allowedHosts below.
     hosts:
       - host: grimnir.example.com
         paths:
@@ -163,9 +164,14 @@ freki:
   # ingress hosts. Add any other name you open the dashboard by, such as
   # "grimnir.lan". "*.example.com" allows every name under example.com, and
   # "*" turns the check off. Freki rejects other names to stop DNS rebinding.
+  # Never wildcard a domain other people can get names under, such as a
+  # dynamic DNS service: "*.duckdns.org" lets anyone's name through.
+  # Write internationalized names in punycode (xn--...).
   allowedHosts: []
 
-  # Extra environment variables for the freki container.
+  # Extra environment variables for the freki container. Setting ALLOWED_HOSTS
+  # here replaces the list built from allowedHosts, including the Service name
+  # Völva and Nornir use.
   # FRAME_ANCESTORS lists the sites allowed to show Freki in a frame, such as a
   # Home Assistant iframe panel: FRAME_ANCESTORS: "https://ha.example.com".
   # Unset, no site may frame it.

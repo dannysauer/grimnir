@@ -251,7 +251,9 @@ published OCI chart instead.
   you open the dashboard by a name such as `grimnir.lan`, add it: in `.env`
   for Compose, or under `freki.allowedHosts` in Helm values. Compose always
   adds `freki`, and Helm adds the Service's in-cluster names and the ingress
-  hosts, so Völva, Nornir, probes, and Prometheus need nothing.
+  hosts, so Völva, Nornir, probes, and Prometheus need nothing. A Nornir on
+  another machine that reaches Freki by name, such as
+  `FREKI_URL=http://grimnir.lan:8000`, needs that name listed too.
 - By default no site may show Freki in a frame. To embed the dashboard in a
   Home Assistant iframe panel, set `FRAME_ANCESTORS` to Home Assistant's
   origin, such as `https://ha.example.com`: in `.env` for Compose, or under

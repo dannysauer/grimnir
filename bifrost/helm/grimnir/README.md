@@ -139,6 +139,7 @@ Common values:
 | `image.volva.tag` | `""` | Volva image tag; defaults to `Chart.appVersion`. |
 | `imagePullSecrets` | `[]` | Image pull secrets added to all pods. |
 | `revisionHistoryLimit` | `3` | Old ReplicaSets retained per deployment. |
+| `clusterDomain` | `cluster.local` | The cluster's DNS domain, for the Freki Service's full name in `ALLOWED_HOSTS`. |
 | `database.url` | `""` | PostgreSQL URL using the `postgresql+asyncpg://` driver. Required unless `database.existingSecret` is set. |
 | `database.existingSecret` | `""` | Existing Secret containing the database URL. |
 | `database.secretKey` | `DATABASE_URL` | Key in the database Secret. |
@@ -164,7 +165,8 @@ Common values:
 | `freki.ingress.tls` | `[]` | Optional TLS entries. |
 | `freki.livenessProbe` | See `values.yaml` | Freki liveness probe timing. |
 | `freki.readinessProbe` | See `values.yaml` | Freki readiness probe timing. |
-| `freki.env` | See `values.yaml` | Extra Freki environment variables. |
+| `freki.allowedHosts` | `[]` | Extra host names Freki answers to, such as `grimnir.lan`. The chart already adds the Service's names and the ingress hosts, and IP addresses always work. `*.example.com` allows every name under that domain; `*` turns the check off. |
+| `freki.env` | See `values.yaml` | Extra Freki environment variables. Setting `ALLOWED_HOSTS` here replaces the computed list, including the Service name Völva and Nornir use. |
 | `nornir.replicaCount` | `1` | Nornir replicas. Job claims are race-safe. |
 | `nornir.service.port` | `8001` | Nornir metrics service port. |
 | `nornir.env` | See `values.yaml` | Nornir polling, heartbeat, metrics, and logging variables. |
@@ -206,6 +208,10 @@ Use `geri.service.loadBalancerIP` only when your cluster still relies on
   adds HTTPS and authentication.
 - Use `existingSecret` values for database URLs and shared secrets on shared
   clusters.
+- Freki answers only to IP addresses, `localhost`, the Service's names, the
+  ingress hosts, and `freki.allowedHosts`, and returns `400` for any other
+  `Host`. That stops DNS rebinding. Add any other name you open the dashboard
+  by to `freki.allowedHosts`.
 - `MODEL_UPLOAD_SHARED_SECRET` protects model upload writes when configured.
 - `ML_CONTROL_SHARED_SECRET` protects Nornir daemon and job-control writes when
   configured.

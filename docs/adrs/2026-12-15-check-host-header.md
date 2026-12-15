@@ -29,8 +29,8 @@ scrapes, the Compose healthcheck, and anyone who opens the dashboard by IP.
 
 ## Constraints
 
-- Probes, scrapes, Völva, Nornir, and the dashboard have to keep working on an
-  upgrade, with nothing new configured where possible.
+- Probes, scrapes, Völva, Nornir, and a dashboard opened by IP address have
+  to keep working on an upgrade, with nothing new configured.
 - A misconfigured value has to stop Freki at startup, not serve errors.
 
 ## Decision
@@ -45,13 +45,15 @@ person actually uses need listing.
 - An IP address literal and `localhost` MUST always be allowed, with or without
   a port.
 - `ALLOWED_HOSTS` is a comma-separated list of host names. An entry starting
-  with `*.` matches every name under that domain. `*` on its own turns the
-  check off.
+  with `*.` matches every name under that domain, which needs at least two
+  labels, so `*.io` is refused. `*` on its own turns the check off.
 - Freki MUST refuse an entry with a port, a scheme, or a wildcard anywhere but
   the front, and MUST stop at startup when the value is invalid.
 - Compose MUST always allow `freki`, the name Völva and Nornir use. The Helm
-  chart MUST always allow the Freki Service's in-cluster names and the
-  ingress hosts.
+  chart MUST always allow the Freki Service's short name, its `.svc` name,
+  and its full name under the cluster domain, and the ingress hosts. It
+  leaves out `<service>.<namespace>`, because with a namespace such as `dev`
+  that's a public domain anyone can buy.
 
 ## Consequences
 
@@ -60,6 +62,12 @@ person actually uses need listing.
   Helm. Opening it by IP address keeps working.
 - A rebinding page that uses an IP-literal origin isn't rebinding at all: its
   origin is already Freki's own, so allowing IP addresses gives nothing away.
+- A wildcard over a domain other people can get names under, such as a
+  dynamic DNS service, lets their names through. The setting's comments say
+  not to do that; Freki can't tell which domains are shared.
+- Setting `ALLOWED_HOSTS` under `freki.env` in Helm replaces the names the
+  chart computes, so it has to repeat the Service's name for Völva and
+  Nornir. `freki.allowedHosts` adds to them instead.
 - This isn't authentication. Programs on the network can send any `Host`
   header they like.
 
@@ -68,6 +76,14 @@ person actually uses need listing.
 ### Keep the current approach
 
 Serve every `Host`. A rebinding page gets past the client header.
+
+### Leave the check off until a name is configured
+
+[#125](https://github.com/dannysauer/grimnir/issues/125) proposed this: with `ALLOWED_HOSTS` unset, serve every `Host` and
+log a warning. Nobody's setup would change on an upgrade, but a default
+install would stay open to rebinding, and a warning in a log nobody reads
+doesn't change that. Because IP addresses stay allowed, turning the check on
+breaks only dashboards opened by a LAN name, and that's a one-line fix.
 
 ### Strict allowlist, with no IP addresses allowed
 

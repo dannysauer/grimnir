@@ -27,43 +27,59 @@ log = structlog.get_logger(__name__)
 
 ALLOW_ANY = "*"
 
-# A DNS name, optionally with a leading "*." that matches any subdomain.
-_ENTRY = re.compile(r"(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
+_LABEL = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+# A DNS name, or "*." and a domain of at least two labels, so "*.io" is refused.
+_ENTRY = re.compile(rf"{_LABEL}(\.{_LABEL})*|\*\.{_LABEL}(\.{_LABEL})+")
+# A Host header: a DNS name or bracketed IPv6 address, and an optional port.
+_HOST_HEADER = re.compile(r"(?P<name>\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:[0-9]{1,5})?")
 
 
 def parse_allowed_hosts(value: str) -> frozenset[str]:
     """Return the host names in a comma-separated ``ALLOWED_HOSTS`` value.
 
-    Names are lowercased and a trailing dot is dropped. ``*`` on its own turns
-    the check off. ``*.example.com`` matches any name under ``example.com`` but
-    not ``example.com`` itself. Names are listed without a port or scheme.
+    ``*`` on its own turns the check off. ``*.example.com`` matches any name
+    under ``example.com`` but not ``example.com`` itself; the domain needs at
+    least two labels, so ``*.io`` is refused. Names are lowercased and one
+    trailing dot is dropped. Empty entries are skipped.
+
+    Args:
+        value: The setting, such as ``"grimnir.lan, *.home.example"``.
+
+    Returns:
+        The normalized entries.
 
     Raises:
-        ValueError: An entry isn't ``*`` or a host name, such as one with a
-            port, a scheme, or a wildcard anywhere but the front.
+        ValueError: An entry isn't ``*`` or a host name: it has a port, a
+            scheme, a wildcard anywhere but the front, or non-ASCII
+            characters, which have to be written in punycode (``xn--``).
     """
-    hosts = set()
+    hosts: set[str] = set()
     for raw in value.split(","):
-        entry = raw.strip().lower().rstrip(".")
+        entry = raw.strip().lower()
         if not entry:
             continue
-        if entry != ALLOW_ANY and not _ENTRY.fullmatch(entry):
-            raise ValueError(
-                f"ALLOWED_HOSTS must list host names without ports or schemes: {raw.strip()!r}"
-            )
+        if entry != ALLOW_ANY:
+            name = entry[:-1] if entry.endswith(".") else entry
+            if not _ENTRY.fullmatch(name):
+                raise ValueError(
+                    "ALLOWED_HOSTS must list host names such as grimnir.lan, without "
+                    f"ports or schemes, and non-ASCII names in punycode: {raw.strip()!r}"
+                )
+            entry = name
         hosts.add(entry)
     return frozenset(hosts)
 
 
 def _host_name(header: str) -> str:
-    """Return the host name in a ``Host`` header value, without any port."""
-    header = header.strip().lower()
-    if header.startswith("["):
-        end = header.find("]")
-        return header[1:end] if end > 0 else header
-    if header.count(":") == 1:
-        header = header.split(":", 1)[0]
-    return header.rstrip(".")
+    """Return the host name in a ``Host`` header, without any port.
+
+    Returns ``""`` for a value that isn't a name or bracketed IPv6 address
+    with an optional port, so it can't match anything.
+    """
+    match = _HOST_HEADER.fullmatch(header.lower())
+    if not match:
+        return ""
+    return match["name"].strip("[]").rstrip(".")
 
 
 def _is_ip_or_localhost(name: str) -> bool:
@@ -113,7 +129,7 @@ class HostGuardMiddleware:
         if scope["type"] in ("http", "websocket"):
             header = Headers(scope=scope).get("host", "")
             if not host_is_allowed(header, self.allowed):
-                log.warning("request.host_rejected", host=header[:255], path=scope["path"])
+                log.warning("request.host_rejected", host=header[:255], path=scope["path"][:255])
                 if scope["type"] == "websocket":
                     await send({"type": "websocket.close", "code": 1008})
                     return

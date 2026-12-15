@@ -58,6 +58,17 @@ The header isn't authentication. It makes a browser ask before sending a
 cross-origin request, and Freki never says yes, so web pages can't change
 Grimnir. See [Require a client header](adrs/2026-12-12-require-client-header.md).
 
+## Host Check
+
+Freki refuses any request, on any path, unless its `Host` header is an IP
+address, `localhost`, or a name in `ALLOWED_HOSTS`. An HTTP request gets `400`
+with the plain-text body `Host not allowed; see ALLOWED_HOSTS`, and a
+WebSocket is closed with code `1008`. That stops a page using DNS rebinding to
+pass as Freki's own origin. The `curl`
+example above needs `freki.example.com` in `ALLOWED_HOSTS`, or Freki's IP
+address in the URL. See
+[Answer only to known host names](adrs/2026-12-15-check-host-header.md).
+
 ## Service Endpoints
 
 | Method | Path | Auth | Description |

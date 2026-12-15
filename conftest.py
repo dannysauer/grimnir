@@ -24,6 +24,11 @@ from sqlalchemy.engine import URL, make_url
 
 TEST_DATABASE_URL_ENV = "GRIMNIR_TEST_DATABASE_URL"
 
+# freki.main reads these when it's first imported. Clear them so a value in the
+# developer's shell can't change what the Freki tests see.
+for _name in ("ALLOWED_HOSTS", "FRAME_ANCESTORS"):
+    os.environ.pop(_name, None)
+
 
 def sync_dsn(url: URL | str) -> str:
     """Render a URL that psycopg2 accepts, whatever driver the input named."""

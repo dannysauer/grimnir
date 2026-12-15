@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 
 import httpx
 import pytest
@@ -60,6 +62,12 @@ def test_allowed_hosts(header: str) -> None:
         "127.0.0.1.nip.io",
         "[::1",
         "freki:8000:1",
+        "attacker.example:80:a.home.example",
+        "[::1]attacker.example",
+        "freki\t",
+        " freki",
+        "freki:",
+        "freki:123456",
     ],
 )
 def test_rejected_hosts(header: str) -> None:
@@ -79,6 +87,33 @@ def test_star_turns_the_check_off() -> None:
 
 def test_parse_normalizes_names() -> None:
     assert parse_allowed_hosts(" Freki , GRIMNIR.lan. ,, ") == {"freki", "grimnir.lan"}
+    assert parse_allowed_hosts("xn--bcher-kva.example") == {"xn--bcher-kva.example"}
+
+
+# Verifies GRM-037's startup rule: a bad value stops Freki before it serves.
+def test_bad_value_stops_freki_at_import() -> None:
+    env = {**os.environ, "ALLOWED_HOSTS": "grimnir.lan:8000"}
+    result = subprocess.run(
+        [sys.executable, "-c", "import freki.main"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "ALLOWED_HOSTS" in result.stderr
+
+
+async def test_middleware_passes_an_allowed_websocket_and_lifespan() -> None:
+    seen: list[str] = []
+
+    async def downstream(scope: Scope, receive: Receive, send: Send) -> None:
+        seen.append(scope["type"])
+
+    guard = HostGuardMiddleware(downstream, allowed_hosts=LISTED)
+    await guard({"type": "websocket", "path": "/ws", "headers": [(b"host", b"freki")]}, None, None)
+    await guard({"type": "lifespan"}, None, None)
+    assert seen == ["websocket", "lifespan"]
 
 
 @pytest.mark.parametrize(
@@ -91,6 +126,14 @@ def test_parse_normalizes_names() -> None:
         "grimnir lan",
         "grimnir.lan/path",
         "-grimnir.lan",
+        "*.io",
+        "*.",
+        "*..",
+        "**",
+        ".",
+        "grimnir..lan",
+        "bücher.example",
+        "my_host.lan",
     ],
 )
 def test_parse_rejects_bad_entries(value: str) -> None:

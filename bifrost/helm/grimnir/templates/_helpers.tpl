@@ -69,7 +69,8 @@ probes and scrapes need no entry.
 {{- define "grimnir.freki.allowedHosts" -}}
 {{- $svc := printf "%s-freki" (include "grimnir.fullname" .) -}}
 {{- $ns := .Release.Namespace -}}
-{{- $hosts := list $svc (printf "%s.%s" $svc $ns) (printf "%s.%s.svc" $svc $ns) (printf "%s.%s.svc.%s" $svc $ns .Values.clusterDomain) -}}
+{{- /* No "<svc>.<namespace>": with a namespace such as "dev", that's a public domain. */ -}}
+{{- $hosts := list $svc (printf "%s.%s.svc" $svc $ns) (printf "%s.%s.svc.%s" $svc $ns .Values.clusterDomain) -}}
 {{- if .Values.freki.ingress.enabled -}}
 {{- range .Values.freki.ingress.hosts -}}
 {{- $hosts = append $hosts .host -}}
