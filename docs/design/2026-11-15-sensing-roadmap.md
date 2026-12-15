@@ -233,10 +233,11 @@ than moved to Bluetooth.
 - **How many links does the house need?** Unknown. One transmitter and two
   receivers give two links. Every node transmitting in turn would give many
   more from the same boards.
-- **Can CSI see a cat move?** The cats never leave the house, so the
-  comparison is a moving cat against a still one while no people are home.
-  [#131](https://github.com/dannysauer/grimnir/issues/131) runs it and asks
-  how to get ground truth for when a cat moves.
+- **Can CSI see a cat move?** The cats never leave the house, and the owner
+  tags them from the dashboard, so a person is always home. The comparison
+  holds that person still and compares a moving cat against a still one.
+  [#131](https://github.com/dannysauer/grimnir/issues/131) runs it, with
+  cat-only rooms so the tags stay out of the human model.
 - **Does the existing training set carry forward?** The owner prefers to
   migrate it and accepts losing data where a clean mapping doesn't exist.
   #107 carries that out.
