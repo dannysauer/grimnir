@@ -131,8 +131,7 @@ them with a new one.
 - [Gate machine-only ML writes with optional shared secrets](../adrs/2026-04-18-shared-secrets-for-ml-writes.md)
 - [Store the current prediction in PostgreSQL](../adrs/2026-04-18-current-prediction-in-postgres.md)
 - [Carry CSI over a versioned binary UDP protocol with ACK liveness](../adrs/2026-04-19-udp-wire-protocol-with-ack-liveness.md)
-- [Pin GitHub Actions to full release tags](../adrs/2026-04-19-pin-actions-to-release-tags.md),
-  with a [proposed replacement](../adrs/2026-11-15-pin-actions-to-commit-shas.md)
+- [Pin GitHub Actions to commit SHAs](../adrs/2026-11-15-pin-actions-to-commit-shas.md)
 - [Defer authentication for the proof of concept, behind one seam](../adrs/2026-11-27-defer-authentication.md)
 - [Require a client header on state-changing API requests](../adrs/2026-12-12-require-client-header.md)
 - [Deny framing by default, with an allowlist for embedding](../adrs/2026-12-14-deny-framing-by-default.md)

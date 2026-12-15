@@ -5,14 +5,13 @@
 | Field | Value |
 | --- | --- |
 | Date | 2026-11-15 |
-| Status | Proposed |
+| Status | Accepted |
 | Owner | Danny Sauer |
 | Author | Danny Sauer |
-| Scope | How workflow files under `.github/workflows/` reference third-party actions. Excludes Docker base images and Python dependencies. |
-| Supersedes | [Pin GitHub Actions to full release tags](2026-04-19-pin-actions-to-release-tags.md), once accepted |
-| Related | [#83](https://github.com/dannysauer/grimnir/issues/83), [#3](https://github.com/dannysauer/grimnir/issues/3) |
-| Implementation | [#83](https://github.com/dannysauer/grimnir/issues/83) |
-| Revisit when | #83 is picked up, or Renovate opens its first digest-pin pull request. |
+| Scope | How workflow files under `.github/workflows/` and composite action files (`action.yml`) reference third-party actions. Excludes Docker base images and Python dependencies. |
+| Supersedes | [Pin GitHub Actions to full release tags](2026-04-19-pin-actions-to-release-tags.md) |
+| Related | [#83](https://github.com/dannysauer/grimnir/issues/83), [#3](https://github.com/dannysauer/grimnir/issues/3), [#116](https://github.com/dannysauer/grimnir/issues/116) |
+| Implementation | The `github-action-pins` hook in `.pre-commit-config.yaml`; converting the existing references is [#83](https://github.com/dannysauer/grimnir/issues/83) |
 
 ## Business driver
 
@@ -47,20 +46,39 @@ tag pointed to when it was pinned:
 
 - A `uses:` entry for a third-party action MUST name a 40-character commit
   SHA.
-- The same line MUST end with a `# vX.Y.Z` comment, which is the form
-  Renovate reads and updates.
+- The same line MUST end with a comment that holds the full version, such as
+  `# v6.0.2`, which is the form Renovate reads and updates. For an action
+  whose tags have no `v`, the comment is `# X.Y.Z`.
 - A tag or branch reference MUST NOT be committed.
 
-Accepting this record means replacing the `github-action-full-semver-pins`
-hook with one that enforces the SHA-and-comment form, and keeping
-`pinDigests: true` in `renovate.json5`.
+Accepting this record:
+
+- Replaces the `github-action-full-semver-pins` hook with
+  `github-action-pins`, which parses each workflow and `action.yml` as YAML
+  and enforces the SHA-and-comment form.
+- Keeps `pinDigests: true` in `renovate.json5`, and adds Renovate's
+  `helpers:pinGitHubActionDigestsToSemver` preset so the comment Renovate
+  writes carries the full version.
+- Turns off automerge for Renovate's GitHub Actions digest updates. A new SHA
+  for an unchanged version means the upstream tag moved, and a person has to
+  review that.
+
+The workflows referenced every action by tag when this record was accepted.
+The hook keeps accepting those exact eight references, and no other tag,
+until [#83](https://github.com/dannysauer/grimnir/issues/83) converts them.
 
 ## Consequences
 
 - Renovate's `pinDigests` setting and the pre-commit rule agree, which closes
   the conflict in #83.
 - Workflow lines get longer, and the version a person reads is a comment that
-  only Renovate keeps honest.
+  only Renovate keeps honest. The hook doesn't check that the SHA belongs to
+  the tag in the comment, or that the commit is in the action's own
+  repository rather than a fork.
+- Renovate still automerges new minor and patch releases of actions after
+  three days. A release published with a stolen maintainer token would merge
+  without review. Pinning protects against a moved tag, not a malicious new
+  release.
 - Local reusable workflows, such as `./.github/workflows/chart-release.yml`,
   aren't third-party and stay as paths.
 

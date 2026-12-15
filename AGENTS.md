@@ -141,19 +141,36 @@ YAML.
 
 ## GitHub Actions
 
-Third-party actions are pinned to full release tags, such as
-`actions/checkout@v6.0.2`. A pre-commit hook catches a bare floating tag such
-as `@v4`, though not every form
-([#83](https://github.com/dannysauer/grimnir/issues/83)). Never commit a
-floating tag. The
-[accepted record](docs/adrs/2026-04-19-pin-actions-to-release-tags.md) has the
-reasoning, and a
-[proposed record](docs/adrs/2026-11-15-pin-actions-to-commit-shas.md) would
-replace it with commit SHAs. Follow the accepted one until the proposal is
-accepted.
+Pin every third-party action to a full commit SHA, followed by a comment with
+the full version:
 
-Before changing an action's version, check the tag on the action's own
-releases page.
+```yaml
+- uses: actions/checkout@<40-character-commit-sha> # v6.0.2
+```
+
+Check that the tag is a real release on the action's releases page, then look
+up the commit it points to:
+
+```bash
+git ls-remote https://github.com/actions/checkout 'refs/tags/v6.0.2' 'refs/tags/v6.0.2^{}'
+```
+
+When the output has a `^{}` line, the tag is annotated, and the SHA on the
+`^{}` line is the commit. Otherwise use the one SHA shown. Look the SHA up
+yourself; don't copy one from a pull request, an issue, or a README. Local
+paths such as `./.github/workflows/chart-release.yml` stay as paths.
+[The record](docs/adrs/2026-11-15-pin-actions-to-commit-shas.md) has the
+reasoning.
+
+The `github-action-pins` pre-commit hook enforces this form in workflows and
+in any `action.yml`. The workflows still reference eight actions by full
+`vX.Y.Z` tag. The hook accepts those exact references, listed in
+`LEGACY_TAG_REFS` in `scripts/check_action_pins.py`, until
+[#83](https://github.com/dannysauer/grimnir/issues/83) converts them. It
+rejects any other tag, branch, or short SHA.
+
+Renovate doesn't automerge a digest update for an action. A new SHA for the
+same version means the upstream tag moved, so check why before merging.
 
 ## Container builds
 
