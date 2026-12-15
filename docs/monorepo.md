@@ -92,6 +92,7 @@ not the individual service directory.
 | Run the database tests | Repository root | `PGPASSWORD=test GRIMNIR_TEST_DATABASE_URL=postgresql+asyncpg://postgres@127.0.0.1:55432/postgres pytest mimir/tests freki/tests` | Migration, model registry, and job-queue tests run against TimescaleDB instead of skipping. Each test database is created and dropped automatically. |
 | Run Nornir tests | Repository root | `pytest nornir/tests` | Trainer tests pass. |
 | Run Völva tests | Repository root | `pytest volva/tests` | Inference tests pass. |
+| Run the repository script tests | Repository root | `pytest scripts/tests` | Tests for `scripts/check_action_pins.py`, the action pin check, pass. |
 | Validate Compose configuration | Repository root | `DATABASE_URL='postgresql+asyncpg://csi_user@db.example.com:5432/csi' docker compose -f bifrost/compose.yaml config` | Compose renders the full four-service stack. |
 | Lint Helm chart | Repository root | `helm lint bifrost/helm/grimnir --set database.url='postgresql+asyncpg://csi_user@db.example.com:5432/csi'` | Chart lint passes. |
 | Render Helm chart | Repository root | `helm template grimnir bifrost/helm/grimnir --set database.url='postgresql+asyncpg://csi_user@db.example.com:5432/csi'` | Kubernetes manifests render. |

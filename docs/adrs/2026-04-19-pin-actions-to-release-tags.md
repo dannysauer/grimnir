@@ -5,7 +5,8 @@
 | Field | Value |
 | --- | --- |
 | Date | 2026-04-19 |
-| Status | Accepted |
+| Status | Superseded |
+| Superseded by | [Pin GitHub Actions to commit SHAs](2026-11-15-pin-actions-to-commit-shas.md) |
 | Owner | Danny Sauer |
 | Author | Danny Sauer |
 | Scope | How workflow files under `.github/workflows/` reference third-party actions. Excludes Docker base images and Python dependencies. |

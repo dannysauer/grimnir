@@ -2,7 +2,9 @@
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
 
   // Start from Renovate's recommended preset, then layer our overrides below.
-  extends: ["config:recommended"],
+  // pinGitHubActionDigestsToSemver writes the full version (# vX.Y.Z) in the
+  // comment after each action SHA, as the pinning ADR requires.
+  extends: ["config:recommended", "helpers:pinGitHubActionDigestsToSemver"],
 
   // Pin all supported managers to digest/SHA (Docker images, GitHub Actions).
   // This means Renovate will open a PR if a SHA rotates even within the same tag.
@@ -26,6 +28,14 @@
       automergeType: "pr",
       minimumReleaseAge: "3 days",
       matchUpdateTypes: ["minor", "patch", "digest", "pin", "pinDigest"],
+    },
+    {
+      // A digest update for an action whose version didn't change means the
+      // upstream tag was moved to different code. A person reviews those.
+      description: "Never automerge a moved GitHub Actions tag",
+      matchManagers: ["github-actions"],
+      matchUpdateTypes: ["digest"],
+      automerge: false,
     },
     {
       // Batch all Dockerfile FROM image updates into one PR.

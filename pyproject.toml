@@ -46,4 +46,5 @@ testpaths = [
     "freki/tests",
     "nornir/tests",
     "volva/tests",
+    "scripts/tests",
 ]

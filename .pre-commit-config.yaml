@@ -57,15 +57,16 @@ repos:
       - id: actionlint
 
   # ── GitHub Actions version pinning ──────────────────────────────────────────
-  # External workflow actions must use full semver tags (vX.Y.Z), not floating
-  # majors like @v4 or @v6.
+  # Third-party actions are pinned as owner/repo@<commit SHA> # vX.Y.Z; see
+  # docs/adrs/2026-11-15-pin-actions-to-commit-shas.md.
   - repo: local
     hooks:
-      - id: github-action-full-semver-pins
-        name: Require full GitHub Action version pins
-        entry: uses:\s*[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@(?!v\d+\.\d+\.\d+$)\S+$
-        language: pygrep
-        files: ^\.github/workflows/.*\.ya?ml$
+      - id: github-action-pins
+        name: Require GitHub Actions pinned to commit SHAs
+        entry: python scripts/check_action_pins.py
+        language: python
+        additional_dependencies: [pyyaml==6.0.4]
+        files: (^\.github/workflows/[^/]+|(^|/)action)\.ya?ml$
 
 ci:
   # pre-commit.ci auto-fixes and pushes corrections back on PRs.
