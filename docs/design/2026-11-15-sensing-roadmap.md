@@ -80,7 +80,7 @@ purpose:
 
 - Room-level accuracy for one moving person, scored on days the model never
   saw.
-- False-occupancy rate over hours when the house is known to be empty.
+- False-occupancy rate over hours when no people are known to be home.
 - Time from entering a room to the prediction changing.
 - Fraction of transmitted frames that reach the database, per receiver.
 
@@ -162,7 +162,8 @@ Telling people apart from CSI alone is research-grade. Published gait
 identification uses multi-antenna cards at around 1 kHz in fixed walkways, and
 it doesn't hold across days. A phone in a pocket answers the same question
 directly. A stationary pet is close to invisible to CSI, and a collar tag
-isn't.
+isn't. That last part doesn't apply to this house: the owner has ruled out
+collar tags (see [Outcome](#outcome)).
 
 This option doesn't replace measurement first. It changes what CSI is asked
 to do: "something moved here" from CSI, "who or what it was" from Bluetooth.
@@ -187,7 +188,7 @@ are the reviewer's rough estimates for ESP32-S3 hardware, not measurements.
 | One moving person, room level, holding up across days | Unlikely | Unlikely | Likely, about 80% | Same as measurement first |
 | Empty house reported as empty | No | No | Yes | Yes |
 | Two people in different rooms | No | No | Plausible, 50 to 60% | Better, when both carry a tag |
-| Pets as their own class | No | No | Weak, 20 to 40% | Likely with collar tags |
+| Pets as their own class | No | No | Weak, 20 to 40% | Same as measurement first; collar tags are ruled out |
 | Asleep, and where | No | No | Plausible with a link across the bed | Likely with a bedside sensor |
 | Respiration rate | No | No | Plausible for one sleeper with a dedicated link | Likely with a bedside sensor |
 | Which person | No | No | Unlikely, under 15% | Likely for anyone carrying a phone or watch |
@@ -196,8 +197,10 @@ are the reviewer's rough estimates for ESP32-S3 hardware, not measurements.
 
 ## Recommendation
 
-Measurement first, with Bluetooth added for identity and pets when those
-goals come up.
+Measurement first, with Bluetooth added for identity when that goal comes
+up. Pets stay with CSI alone, so the first pet step is to measure whether CSI
+can see a cat move at all
+([#131](https://github.com/dannysauer/grimnir/issues/131)).
 
 I'm fairly confident about the order and much less confident about the
 numbers. The order follows from the code: no model can recover a timestamp
@@ -230,6 +233,11 @@ than moved to Bluetooth.
 - **How many links does the house need?** Unknown. One transmitter and two
   receivers give two links. Every node transmitting in turn would give many
   more from the same boards.
+- **Can CSI see a cat move?** The cats never leave the house, and the owner
+  tags them from the dashboard, so a person is always home. The comparison
+  holds that person still and compares a moving cat against a still one.
+  [#131](https://github.com/dannysauer/grimnir/issues/131) runs it, with
+  cat-only rooms so the tags stay out of the human model.
 - **Does the existing training set carry forward?** The owner prefers to
   migrate it and accepts losing data where a clean mapping doesn't exist.
   #107 carries that out.
@@ -249,3 +257,12 @@ Open. Changes of direction so far:
   for the proof of concept
   ([record](../adrs/2026-11-27-defer-authentication.md)), and that record
   holds sleep data back until authentication exists.
+- 2026-12-15: the owner ruled out Bluetooth collar tags for the cats, and
+  their embedded NFC chips can't be read from a distance, so pets are
+  CSI-only or not tracked. The cats never leave the house, so it's never
+  empty to the radio; an empty house can only mean no people. A `pet_count`
+  column on labels ([#126](https://github.com/dannysauer/grimnir/pull/126))
+  was closed in favor of the label model in
+  [#107](https://github.com/dannysauer/grimnir/issues/107).
+  [#131](https://github.com/dannysauer/grimnir/issues/131) measures whether
+  CSI can see a cat move before any pet labels or models are built.
