@@ -58,6 +58,17 @@ The header isn't authentication. It makes a browser ask before sending a
 cross-origin request, and Freki never says yes, so web pages can't change
 Grimnir. See [Require a client header](adrs/2026-12-12-require-client-header.md).
 
+## Host Check
+
+Freki refuses any request, on any path, unless its `Host` header is an IP
+address, `localhost`, or a name in `ALLOWED_HOSTS`. An HTTP request gets `400`
+with the plain-text body `Host not allowed; see ALLOWED_HOSTS`, and a
+WebSocket is closed with code `1008`. That stops a page using DNS rebinding to
+pass as Freki's own origin. The `curl`
+example above needs `freki.example.com` in `ALLOWED_HOSTS`, or Freki's IP
+address in the URL. See
+[Answer only to known host names](adrs/2026-12-15-check-host-header.md).
+
 ## Service Endpoints
 
 | Method | Path | Auth | Description |
@@ -179,6 +190,7 @@ debugging API or stream behavior:
 |---------|----------|---------|----------|
 | Freki | `FRONTEND_DIR` | `/app/frontend` | Directory mounted at `/` when it exists. |
 | Freki | `FRAME_ANCESTORS` | empty | Space-separated sites allowed to show Freki in a frame, such as `https://ha.example.com`. Empty means none: responses carry `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`. With a list, only the CSP header is sent. Exact origins only: wildcards and bare schemes are refused, and an invalid value stops Freki at startup. |
+| Freki | `ALLOWED_HOSTS` | empty | Comma-separated host names Freki answers to, besides IP addresses and `localhost`, which always work. `*.example.com` allows every name under `example.com`, and `*` turns the check off. Any other `Host` gets `400`. Names only: an entry with a port, a scheme, or a wildcard anywhere but the front stops Freki at startup. Compose always adds `freki`; Helm adds the Service's in-cluster names and the ingress hosts. |
 | Freki | `ORPHAN_CHECK_INTERVAL_S` | `60` | Poll interval for the training-job orphan reaper. |
 | Freki | `ORPHAN_TIMEOUT_S` | `300` | Running-job heartbeat age before the reaper marks it failed. |
 | Freki | `CSI_STREAM_INTERVAL_MS` | `200` | Poll interval for `/api/csi-stream`; values below 50 ms are clamped to 50 ms. |

@@ -27,7 +27,7 @@ def _app() -> FastAPI:
 @pytest.fixture
 async def client() -> httpx.AsyncClient:
     transport = httpx.ASGITransport(app=_app())
-    async with httpx.AsyncClient(transport=transport, base_url="http://freki.test") as http:
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as http:
         yield http
 
 
@@ -66,7 +66,7 @@ async def test_reads_and_non_api_paths_need_no_header(client: httpx.AsyncClient)
 # Verifies GRM-035: a root_path prefix can't hide an /api/ route from the guard.
 async def test_root_path_prefix_is_still_guarded() -> None:
     transport = httpx.ASGITransport(app=_app(), root_path="/grimnir")
-    async with httpx.AsyncClient(transport=transport, base_url="http://freki.test") as http:
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as http:
         response = await http.post("/grimnir/api/thing")
 
     assert response.status_code == 403

@@ -53,6 +53,10 @@ spec:
             {{- end }}
             - name: PORT
               value: {{ .Values.freki.service.port | toString | quote }}
+            {{- if not (hasKey .Values.freki.env "ALLOWED_HOSTS") }}
+            - name: ALLOWED_HOSTS
+              value: {{ include "grimnir.freki.allowedHosts" . | quote }}
+            {{- end }}
             {{- range $k, $v := .Values.freki.env }}
             - name: {{ $k }}
               value: {{ $v | quote }}

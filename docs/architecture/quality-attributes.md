@@ -67,6 +67,7 @@ what to measure.
 | GRM-034 | The repository MUST NOT contain Wi-Fi credentials, database passwords, or shared secrets. | `detect-secrets` hook in `.pre-commit-config.yaml` |
 | GRM-035 | Freki MUST reject an `/api/` request other than GET, HEAD, or OPTIONS that has no `X-Grimnir-Client` header, or a blank one. | `freki/tests/test_client_guard.py` |
 | GRM-036 | Unless `FRAME_ANCESTORS` names sites allowed to frame it, every Freki response other than an unhandled-exception 500 MUST tell browsers not to show it in a frame. | `freki/tests/test_frame_guard.py`, `freki/tests/test_app_guard.py` |
+| GRM-037 | Unless `ALLOWED_HOSTS` contains `*`, Freki MUST answer with 400 a request whose `Host` is not an IP address, `localhost`, or a name `ALLOWED_HOSTS` allows. | `freki/tests/test_host_guard.py` |
 
 ## Operability
 

@@ -61,6 +61,25 @@ Resolve image tag: use the explicit tag if set, otherwise fall back to AppVersio
 {{- printf "%s:%s" .Values.image.geri.repository $tag }}
 {{- end }}
 
+{{/*
+Host names Freki answers to: the Service's in-cluster names, the ingress hosts,
+and freki.allowedHosts. Freki always answers to IP addresses and localhost, so
+probes and scrapes need no entry.
+*/}}
+{{- define "grimnir.freki.allowedHosts" -}}
+{{- $svc := printf "%s-freki" (include "grimnir.fullname" .) -}}
+{{- $ns := .Release.Namespace -}}
+{{- /* No "<svc>.<namespace>": with a namespace such as "dev", that's a public domain. */ -}}
+{{- $hosts := list $svc (printf "%s.%s.svc" $svc $ns) (printf "%s.%s.svc.%s" $svc $ns .Values.clusterDomain) -}}
+{{- if .Values.freki.ingress.enabled -}}
+{{- range .Values.freki.ingress.hosts -}}
+{{- $hosts = append $hosts .host -}}
+{{- end -}}
+{{- end -}}
+{{- $hosts = concat $hosts .Values.freki.allowedHosts -}}
+{{- join "," (uniq $hosts) -}}
+{{- end }}
+
 {{- define "grimnir.freki.image" -}}
 {{- $tag := .Values.image.freki.tag | default .Chart.AppVersion }}
 {{- printf "%s:%s" .Values.image.freki.repository $tag }}

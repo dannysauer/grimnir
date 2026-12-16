@@ -74,9 +74,12 @@ deliberate choice for the proof of concept, recorded in
 [Defer authentication](../adrs/2026-11-27-defer-authentication.md).
 
 Requests that change state must carry an `X-Grimnir-Client` header. That keeps
-ordinary web pages in a household browser from sending them, though not a page
-that uses DNS rebinding, and not other programs on the network
+ordinary web pages in a household browser from sending them, though not other
+programs on the network
 ([Require a client header](../adrs/2026-12-12-require-client-header.md)).
+Freki also answers only to IP addresses, `localhost`, and the host names in
+`ALLOWED_HOSTS`, so a page can't use DNS rebinding to pass as Freki's own
+origin ([Check the host header](../adrs/2026-12-15-check-host-header.md)).
 Responses also tell browsers not to show Freki inside another site's frame,
 unless `FRAME_ANCESTORS` names sites that may.
 
@@ -135,6 +138,7 @@ them with a new one.
 - [Defer authentication for the proof of concept, behind one seam](../adrs/2026-11-27-defer-authentication.md)
 - [Require a client header on state-changing API requests](../adrs/2026-12-12-require-client-header.md)
 - [Deny framing by default, with an allowlist for embedding](../adrs/2026-12-14-deny-framing-by-default.md)
+- [Answer only to known host names, and always to IP addresses](../adrs/2026-12-15-check-host-header.md)
 
 ## Open questions
 
