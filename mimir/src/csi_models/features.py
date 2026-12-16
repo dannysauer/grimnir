@@ -17,7 +17,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any, Literal
 
 import numpy as np
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # Bump when extract_features() output changes in a way that breaks models
 # trained on the old version. Völva compares the running version against the
@@ -31,8 +31,11 @@ class FeatureConfig(BaseModel):
     """Configuration for per-window CSI feature extraction.
 
     Stored alongside each trained model so Völva can validate compatibility
-    at load time.
+    at load time. An unknown key is an error, so a typo such as
+    ``"normalise": true`` can't be silently ignored.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     version: int = Field(default=FEATURE_VERSION, ge=1)
     stats: list[Stat] = Field(default_factory=lambda: ["mean", "var"], min_length=1)
@@ -51,6 +54,33 @@ class FeatureConfig(BaseModel):
         if not (self.include_amplitude or self.include_phase):
             raise ValueError("at least one of include_amplitude/include_phase must be True")
         return self
+
+
+# (bandwidth, amplitude values, phase values). A channel the config doesn't
+# use counts as 0 values, so it can't split rows that extract the same way.
+Layout = tuple[int, int, int]
+
+
+def row_layout(row: dict[str, Any], config: FeatureConfig) -> Layout | None:
+    """Return the shape a row gives under ``config``, or None if it's unusable.
+
+    Rows can only share a window, and windows a model, when their layouts
+    match. A row is unusable when a channel the config uses is missing or
+    empty, or when amplitude and phase are both used and their lengths differ.
+    """
+    try:
+        bandwidth = int(row["bandwidth"])
+        n_amp = len(row["amplitude"]) if config.include_amplitude else 0
+        n_phase = len(row["phase"]) if config.include_phase else 0
+    except (KeyError, TypeError, ValueError):
+        return None
+    if config.include_amplitude and n_amp == 0:
+        return None
+    if config.include_phase and n_phase == 0:
+        return None
+    if config.include_amplitude and config.include_phase and n_amp != n_phase:
+        return None
+    return bandwidth, n_amp, n_phase
 
 
 def _stack(rows: Sequence[dict[str, Any]], key: Literal["amplitude", "phase"]) -> np.ndarray:

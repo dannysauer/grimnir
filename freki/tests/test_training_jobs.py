@@ -14,7 +14,7 @@ def _job_spec() -> training_jobs.JobSpec:
     return training_jobs.JobSpec(
         time_start=datetime(2026, 4, 18, 19, 0, tzinfo=UTC),
         time_end=datetime(2026, 4, 18, 20, 0, tzinfo=UTC),
-        rooms=["living_room"],
+        rooms=["living_room", "kitchen"],
     )
 
 
@@ -41,9 +41,7 @@ def _running_job(
 @pytest.mark.asyncio
 async def test_create_job_rejects_unknown_rooms() -> None:
     session = FakeSession(execute_results=[FakeExecuteResult(all_rows=[("living_room",)])])
-    body = training_jobs.JobCreate(
-        spec=_job_spec().model_copy(update={"rooms": ["living_room", "garage"]})
-    )
+    body = training_jobs.JobCreate(spec=_job_spec())
 
     with pytest.raises(HTTPException, match="Unknown room"):
         await training_jobs.create_job(body, session)
@@ -51,7 +49,9 @@ async def test_create_job_rejects_unknown_rooms() -> None:
 
 @pytest.mark.asyncio
 async def test_create_job_persists_valid_job() -> None:
-    session = FakeSession(execute_results=[FakeExecuteResult(all_rows=[("living_room",)])])
+    session = FakeSession(
+        execute_results=[FakeExecuteResult(all_rows=[("living_room",), ("kitchen",)])]
+    )
     body = training_jobs.JobCreate(spec=_job_spec())
 
     job = await training_jobs.create_job(body, session)
@@ -59,7 +59,8 @@ async def test_create_job_persists_valid_job() -> None:
     assert session.commits == 1
     assert session.refreshes == 1
     assert session.added == [job]
-    assert job.spec["rooms"] == ["living_room"]
+    assert job.spec["rooms"] == ["living_room", "kitchen"]
+    assert job.spec["hyperparams"]["window_size"] == 50
     assert job.daemon_id is None
 
 

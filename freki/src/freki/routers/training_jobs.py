@@ -19,12 +19,12 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from csi_models import Room, TrainingDaemon, TrainingJob
-from csi_models.features import FeatureConfig
+from csi_models.training_spec import JobSpec
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 
 from ..db import SessionDep
@@ -38,22 +38,11 @@ JobStatus = Literal["queued", "running", "failed", "complete", "cancelled"]
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
 
 
-class JobSpec(BaseModel):
-    """Payload passed to the training daemon.
-
-    `occupants` from labels is used as the human-count target (pets are
-    currently lumped together in that field; see issue #14).
-    """
-
-    model_type: str = Field(default="random_forest")
-    hyperparams: dict[str, Any] = Field(default_factory=dict)
-    feature_config: FeatureConfig = Field(default_factory=FeatureConfig)
-    time_start: datetime
-    time_end: datetime
-    rooms: list[str] = Field(min_length=1, max_length=32)
-
-
 class JobCreate(BaseModel):
+    """A new job. ``csi_models.training_spec.JobSpec`` defines the spec."""
+
+    model_config = ConfigDict(extra="forbid")
+
     spec: JobSpec
 
 
@@ -93,9 +82,6 @@ class FailBody(JobControlBody):
 
 @router.post("", response_model=JobOut, status_code=201)
 async def create_job(body: JobCreate, session: SessionDep):
-    if body.spec.time_end <= body.spec.time_start:
-        raise HTTPException(status_code=422, detail="time_end must be after time_start")
-
     # A1: validate every room name exists.
     known = await session.execute(select(Room.name).where(Room.name.in_(body.spec.rooms)))
     known_names = {row[0] for row in known.all()}

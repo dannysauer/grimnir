@@ -27,7 +27,7 @@ jobs_failed = Counter(
 
 training_duration_seconds = Histogram(
     "nornir_training_duration_seconds",
-    "Wall-clock time to train one model (fit only, excludes fetch/upload)",
+    "Wall-clock time to fit the uploaded model (excludes evaluation, fetch, upload)",
     buckets=[1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600],
 )
 

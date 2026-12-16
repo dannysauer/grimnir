@@ -25,3 +25,4 @@ written down, the record says so instead of guessing.
 | 2026-12-14 | [Deny framing by default, with an allowlist for embedding](2026-12-14-deny-framing-by-default.md) | Accepted |
 | 2026-12-15 | [Answer only to known host names, and always to IP addresses](2026-12-15-check-host-header.md) | Accepted |
 | 2026-12-16 | [Give each prediction an explicit state and an expiry](2026-12-16-prediction-state-and-expiry.md) | Accepted |
+| 2026-12-16 | [Score models on held-out sessions, and upload one fitted on everything](2026-12-16-score-models-on-held-out-sessions.md) | Accepted |

@@ -119,7 +119,7 @@ training job claim, heartbeat, complete, and fail calls.
 | GET | `/api/training-daemons` | None | Lists registered training daemons. |
 | POST | `/api/training-daemons/heartbeat` | JSON `name`, `host`, optional `ip_address`, optional `capabilities` | Upserts a daemon row and updates `last_seen`. Requires ML control secret when configured. |
 | GET | `/api/training-jobs` | Optional `status`, optional `limit`, default 50, max 500 | Lists training jobs. |
-| POST | `/api/training-jobs` | JSON object with a `spec` object | Enqueues a job. Validates time order and room names. |
+| POST | `/api/training-jobs` | JSON object with a `spec` object, described below | Enqueues a job. Returns `422` for an invalid spec or an unknown room. |
 | POST | `/api/training-jobs/{job_id}/claim` | JSON `{"daemon_id": integer}` | Claims a queued job with a race-free conditional update. Requires ML control secret when configured. |
 | POST | `/api/training-jobs/{job_id}/heartbeat` | JSON `daemon_id`, `claim_token` | Updates heartbeat for the owning daemon and claim token. |
 | POST | `/api/training-jobs/{job_id}/complete` | JSON `daemon_id`, `claim_token` | Marks the owned running job complete and clears the claim token. |
@@ -129,7 +129,52 @@ training job claim, heartbeat, complete, and fail calls.
 Training jobs use these statuses: `queued`, `running`, `failed`, `complete`,
 and `cancelled`.
 
+A job `spec` takes these fields. Any other key, at any level, gets `422`, so a
+misspelled setting fails when the job is created rather than being ignored.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `time_start`, `time_end` | Required | The labeled time range to train on, with a time zone, such as `2026-06-01T00:00:00Z`. `time_end` must be later. |
+| `rooms` | Required | 2 to 32 room names of 1 to 64 characters, no repeats. Each needs at least `min_windows_per_room` windows of data, or the job fails before fitting. |
+| `min_windows_per_room` | `10` | Fewest windows a room may have, 2 to 100000. |
+| `model_type` | `random_forest` | The only model type. |
+| `hyperparams.window_size` | `50` | Rows per window, 2 to 1000. |
+| `hyperparams.n_estimators` | `100` | Trees in the forest, 1 to 500. |
+| `hyperparams.max_depth` | `12` | Deepest a tree may grow, 1 to 30. |
+| `hyperparams.min_samples_leaf` | `1` | Fewest windows in a leaf, 1 to 1000. |
+| `hyperparams.class_weight` | `balanced` | `balanced`, `balanced_subsample`, or `null` to weight every window equally. |
+| `hyperparams.random_state` | `42` | Seed for the forest and the held-out session choice, 0 to 4294967295. |
+| `feature_config.version` | `1` | Must equal the `FEATURE_VERSION` that Nornir and Völva run. |
+| `feature_config.stats` | `["mean", "var"]` | Statistics to take of each value across a window, in this order. At least one, no repeats. |
+| `feature_config.include_amplitude` | `true` | Use amplitude. |
+| `feature_config.include_phase` | `false` | Use phase. At least one of the two must be `true`. |
+
+The bounds keep one job from tying up Nornir for hours or exhausting its
+memory. Nornir also refuses a job, before fitting, when the forest's
+worst-case size is over 4 GiB; the error names the settings to lower.
+
+The spec model is `JobSpec` in `mimir/src/csi_models/training_spec.py`.
+
 ## Models
+
+A model's `metrics`, as Nornir writes them:
+
+| Key | Meaning |
+|-----|---------|
+| `accuracy`, `f1_macro` | From the held-out sessions, or `null` when the evaluation was skipped. |
+| `evaluation.skipped` | Present instead of the fields below when a room has only one session, with the reason. |
+| `evaluation.split` | `held_out_sessions`. |
+| `evaluation.train_windows`, `evaluation.test_windows`, `evaluation.test_sessions` | How the evaluation split the data. |
+| `evaluation.per_room` | Room name to `precision`, `recall`, `f1`, and `support`, the number of held-out windows. |
+| `evaluation.per_receiver_accuracy` | Receiver id, as a string, to accuracy on that receiver's held-out windows. |
+| `evaluation.confusion_matrix` | `labels`, the room order, and `rows`: `rows[i][j]` counts windows of room `i` predicted as room `j`. |
+| `dataset` | `time_start`, `time_end`, `rooms`, `rows_fetched`, `rows_used`, `rows_dropped` by reason, `windows`, `windows_per_room`, `sessions_per_room`, `windows_per_receiver`, and `layout`. `rows_used` plus every `rows_dropped` count equals `rows_fetched`. The [ML pipeline page](architecture/ml-pipeline.md#training) lists the reasons. |
+| `dataset.layout` | `bandwidth`, `amplitude_values`, and `phase_values` of the rows the model was trained on. A channel the `feature_config` doesn't use counts as 0. Völva drops rows of any other layout. |
+| `fit_duration_s`, `evaluation_duration_s` | Seconds spent fitting the uploaded model, and seconds spent on the evaluation. |
+| `classes`, `feature_dim`, `model_type`, `window_size`, `feature_version` | What was fitted, and how. |
+
+The uploaded model is fitted on every window, so the evaluation scores a
+sibling fitted without the held-out sessions, not the uploaded model itself.
 
 When `MODEL_UPLOAD_SHARED_SECRET` is configured, `POST /api/models` requires
 the `X-Grimnir-Model-Upload-Secret` header. Nornir sends it automatically when
@@ -140,7 +185,7 @@ the same environment variable is configured for the daemon.
 | GET | `/api/models` | Optional `limit`, default 50, max 500 | Lists model metadata without loading model bytes. |
 | GET | `/api/models/active` | None | Returns active model metadata or `404` when no model is active. |
 | GET | `/api/models/{model_id}/data` | None | Downloads the raw serialized model bytes as `application/octet-stream`. |
-| POST | `/api/models` | `multipart/form-data`: `name`, `metrics` JSON string, `feature_config` JSON string, optional `training_job_id`, `model_data` file | Uploads a trained model. Validates JSON and feature config. |
+| POST | `/api/models` | `multipart/form-data`: `name`, `metrics` JSON string, `feature_config` JSON string, optional `training_job_id`, `model_data` file | Uploads a trained model. Validates the JSON, and stores `feature_config` as parsed, with defaults filled in. |
 | POST | `/api/models/{model_id}/activate` | None | Atomically marks one model active and clears the previous active model. Returns `503` if another activation holds the lock for more than a few seconds. |
 
 ## Predictions

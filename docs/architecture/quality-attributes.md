@@ -2,8 +2,9 @@
 
 > **Summary:** The requirements Grimnir has to keep, each with a stable ID
 > that tests and checks cite. Most are still unverified. The packet parser,
-> the migration runner, the model registry, and the training-job queue have
-> tests, some of them against a real TimescaleDB; nothing yet tests firmware.
+> the migration runner, the model registry, the training-job queue, training,
+> the feature extractor, and the current prediction have tests, some of them
+> against a real TimescaleDB; nothing yet tests firmware.
 
 Requirements use the keywords in [BCP 14](https://www.rfc-editor.org/info/bcp14):
 MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY, which carry that meaning only in
@@ -58,6 +59,9 @@ what to measure.
 | GRM-026 | A current prediction MUST read as stale once it is older than its `ttl_seconds`, and Völva MUST republish an unchanged prediction before then. | `freki/tests/test_predictions.py`, `freki/tests/integration/test_predictions_db.py`, `volva/tests/test_predict.py`, `volva/tests/test_main_config.py` |
 | GRM-027 | Völva MUST report an empty house as state `empty` with every room at zero, only when every receiver with fresh votes agrees, and MUST NOT report `empty` as a room. | `volva/tests/test_predict.py` |
 | GRM-028 | Völva MUST publish state `unknown`, with no rooms, when it has no active model or no receiver has voted within `VOTE_MAX_AGE_S`. | `volva/tests/test_predict.py` |
+| GRM-029 | `extract_features` MUST return, for each configured statistic in order, that statistic of each value across the window, amplitude before phase. | `mimir/tests/test_features.py` |
+| GRM-043 | Nornir MUST count every row it fetches for a job as used in a window or dropped under a reason, and MUST NOT let a window span a session change, its receiver's own gap of more than 60 seconds, or a change in row layout. | `nornir/tests/test_train.py` |
+| GRM-044 | Nornir MUST score a model only on whole sessions it didn't train on, keeping at least one session of each room in training, and MUST skip the score when a room has only one session. | `nornir/tests/test_train.py` |
 
 ## Security
 

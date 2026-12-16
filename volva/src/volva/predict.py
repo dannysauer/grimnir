@@ -41,11 +41,12 @@ from typing import Any
 import httpx
 import numpy as np
 import structlog
-from csi_models.features import extract_features
+from csi_models.features import Layout, extract_features, row_layout
 from httpx_sse import aconnect_sse
 
 from .metrics import (
     csi_rows_consumed,
+    csi_rows_dropped,
     inference_duration_seconds,
     prediction_errors,
     predictions_served,
@@ -76,6 +77,8 @@ Vote = str | None
 @dataclass
 class _ReceiverState:
     buf: list[dict[str, Any]] = field(default_factory=list)
+    # The layout of the rows in buf.
+    layout: Layout | None = None
     # (vote, time.monotonic() when it was cast)
     votes: deque[tuple[Vote, float]] = field(default_factory=lambda: deque(maxlen=VOTE_HISTORY))
 
@@ -258,7 +261,20 @@ def _handle_row(
         prediction_errors.labels(stage="row").inc()
         log.warning("predict.malformed_row", keys=sorted(row.keys()))
         return False
+    layout = row_layout(row, model.feature_config)
+    if layout is None:
+        csi_rows_dropped.labels(reason="bad_row").inc()
+        return False
+    if model.layout is not None and layout != model.layout:
+        csi_rows_dropped.labels(reason="other_layout").inc()
+        return False
     rs = receivers.setdefault(rid, _ReceiverState())
+    if rs.layout != layout:
+        # One window feeds one vector, so a layout change ends the window.
+        if rs.buf:
+            csi_rows_dropped.labels(reason="layout_change").inc(len(rs.buf))
+            rs.buf.clear()
+        rs.layout = layout
     rs.buf.append(row)
 
     if len(rs.buf) < window_size:

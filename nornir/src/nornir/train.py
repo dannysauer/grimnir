@@ -1,19 +1,27 @@
 """
 train.py — run one training job end-to-end.
 
-Responsibilities:
-  1. Stream labeled CSI rows from Freki's cursor-paginated
-     ``/api/training-data`` endpoint (never buffers the full dataset — rows are
-     windowed and discarded as they arrive).
-  2. Window the stream per ``(receiver_id, label)`` contiguous run, extract one
-     feature vector per window via ``csi_models.features.extract_features``.
-  3. Fit ``sklearn.ensemble.RandomForestClassifier`` on (features → room name).
-  4. Return the fitted model bytes + a small metrics dict suitable for the
-     ``trained_models.metrics`` JSONB column.
+1. Page labeled CSI rows from Freki's ``/api/training-data``. Rows are windowed
+   and discarded as they arrive, so the full dataset is never held as rows.
+2. Split the rows into sessions: a new session starts when the label changes
+   or the rows stop for more than ``SESSION_GAP_S``. A window never spans two
+   sessions.
+3. Build windows per receiver, and extract one feature vector per window
+   with ``csi_models.features.extract_features``. A window never spans a
+   receiver's outage or a change in its row layout (bandwidth and values per
+   row). If more than one layout forms windows, the layout with the most
+   windows is kept, because one model takes one vector width. Every row left
+   out is counted by reason in the model's metrics.
+4. Check the dataset before fitting: every room in the job needs at least
+   ``min_windows_per_room`` windows, and the forest's worst-case size must fit
+   under ``MAX_FOREST_BYTES``.
+5. Evaluate on held-out sessions, when every room has at least two sessions,
+   and store accuracy, macro F1, per-room precision and recall, per-receiver
+   accuracy, and a confusion matrix.
+6. Fit the uploaded model on every window.
 
-The training target is the ``label`` column (room name). Per the plan's A2
-carve-out, the count-of-occupants field on ``labels`` stays separate for v1;
-Völva translates a predicted room into ``{room: {human_count: 1}}``.
+The training target is the ``label`` column (room name). Völva treats the
+``empty`` room as the nobody-home state.
 """
 
 from __future__ import annotations
@@ -21,32 +29,74 @@ from __future__ import annotations
 import asyncio
 import io
 import time
+import zlib
+from collections import Counter
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 import joblib
 import numpy as np
 import structlog
-from csi_models.features import FEATURE_VERSION, FeatureConfig, extract_features
+from csi_models.features import (
+    FEATURE_VERSION,
+    FeatureConfig,
+    Layout,
+    extract_features,
+    row_layout,
+)
+from csi_models.training_spec import JobSpec, RandomForestParams
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score, f1_score
-from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, confusion_matrix, precision_recall_fscore_support
 
 from .freki_client import FrekiClient
 from .metrics import rows_fetched, training_duration_seconds
 
 log = structlog.get_logger(__name__)
 
-DEFAULT_WINDOW_SIZE = 50  # ~5 s of CSI at 10 Hz beacons
-DEFAULT_HYPERPARAMS: dict[str, Any] = {
-    "n_estimators": 100,
-    "max_depth": 12,
-    "random_state": 42,
-    "n_jobs": -1,
-}
+# Rows further apart than this belong to different sessions, even under the
+# same label. At 10 Hz beacons a minute of silence is an outage, not jitter.
+SESSION_GAP_S = 60.0
+# Share of each room's windows to hold out for evaluation, by whole sessions.
+TEST_FRACTION = 0.2
+# Refuse a job whose forest could take more memory than this. The estimate is
+# a worst case, so most forests under it are far smaller.
+MAX_FOREST_BYTES = 4 * 2**30
 
 
-# ── Windowing ─────────────────────────────────────────────────────────────────
+class TrainingDataError(ValueError):
+    """The job's data can't produce a trustworthy model."""
+
+
+@dataclass
+class Dataset:
+    """Windows ready to fit, and what was left out."""
+
+    x: np.ndarray
+    y: np.ndarray
+    receivers: np.ndarray
+    sessions: np.ndarray
+    layout: Layout
+    rows_fetched: int
+    rows_used: int
+    rows_dropped: Counter[str] = field(default_factory=Counter)
+
+
+@dataclass(slots=True)
+class _Window:
+    features: np.ndarray
+    label: str
+    receiver_id: int
+    session: int
+    layout: Layout
+
+
+@dataclass(slots=True)
+class _Buffer:
+    layout: Layout
+    last_time: datetime
+    rows: list[dict[str, Any]] = field(default_factory=list)
 
 
 async def _windows(
@@ -54,42 +104,79 @@ async def _windows(
     *,
     window_size: int,
     feature_config: FeatureConfig,
-) -> AsyncIterator[tuple[np.ndarray, str]]:
-    """Yield ``(feature_vector, label)`` tuples.
+    rows_dropped: Counter[str],
+) -> AsyncIterator[_Window]:
+    """Yield one window per ``window_size`` rows of one receiver and layout.
 
-    Rows arrive sorted by ``(time, receiver_id)``. To keep windows homogeneous
-    we buffer a per-receiver backlog and flush it whenever the label changes
-    or ``window_size`` rows have accumulated. A final partial buffer at stream
-    end is discarded.
+    Rows arrive sorted by ``(time, receiver_id)``. Each receiver fills one
+    buffer at a time. A partial window is discarded, and its rows counted,
+    when the session changes, when that receiver's rows stop for more than
+    ``SESSION_GAP_S``, when its layout changes, and at the end of the data.
+    So no window mixes labels, spans an outage, or mixes layouts, and the
+    buffered rows never exceed one window per receiver.
     """
-    buffers: dict[int, list[dict[str, Any]]] = {}
-    labels: dict[int, str] = {}
+    buffers: dict[int, _Buffer] = {}
+    session = -1
+    last_label: str | None = None
+    last_time: datetime | None = None
+
+    def discard(rid: int, reason: str) -> None:
+        dropped = buffers.pop(rid)
+        if dropped.rows:
+            rows_dropped[reason] += len(dropped.rows)
 
     async for row in row_stream:
-        rid = row["receiver_id"]
+        row_time = datetime.fromisoformat(row["time"])
         label = row["label"]
-        buf = buffers.setdefault(rid, [])
+        if (
+            label != last_label
+            or last_time is None
+            or (row_time - last_time).total_seconds() > SESSION_GAP_S
+        ):
+            session += 1
+            for rid in list(buffers):
+                discard(rid, "incomplete_window")
+        last_label, last_time = label, row_time
 
-        if rid in labels and labels[rid] != label:
-            # Label transition — discard partial window; state resets.
-            buf.clear()
+        layout = row_layout(row, feature_config)
+        if layout is None:
+            rows_dropped["bad_row"] += 1
+            continue
 
-        buf.append(row)
-        labels[rid] = label
+        rid = int(row["receiver_id"])
+        buf = buffers.get(rid)
+        if buf is not None and (row_time - buf.last_time).total_seconds() > SESSION_GAP_S:
+            discard(rid, "incomplete_window")
+            buf = None
+        if buf is not None and buf.layout != layout:
+            discard(rid, "layout_change")
+            buf = None
+        if buf is None:
+            buf = buffers[rid] = _Buffer(layout=layout, last_time=row_time)
+        buf.rows.append(row)
+        buf.last_time = row_time
+        if len(buf.rows) >= window_size:
+            yield _Window(
+                features=extract_features(buf.rows, feature_config),
+                label=label,
+                receiver_id=rid,
+                session=session,
+                layout=layout,
+            )
+            buf.rows = []
 
-        if len(buf) >= window_size:
-            yield extract_features(buf, feature_config), label
-            buf.clear()
+    for rid in list(buffers):
+        discard(rid, "incomplete_window")
 
 
-async def _collect_windows(
+async def _collect(
     row_stream: AsyncIterator[dict[str, Any]],
     *,
     window_size: int,
     feature_config: FeatureConfig,
-) -> tuple[np.ndarray, np.ndarray, int]:
-    features: list[np.ndarray] = []
-    targets: list[str] = []
+) -> Dataset:
+    """Build the dataset, keeping only the most common row layout."""
+    rows_dropped: Counter[str] = Counter()
     row_count = 0
 
     async def counted() -> AsyncIterator[dict[str, Any]]:
@@ -98,55 +185,249 @@ async def _collect_windows(
             row_count += 1
             yield r
 
-    async for feat, label in _windows(
-        counted(), window_size=window_size, feature_config=feature_config
-    ):
-        features.append(feat)
-        targets.append(label)
-
-    if not features:
-        raise ValueError("no training windows produced — time window likely too short")
-    widths = {f.shape[0] for f in features}
-    if len(widths) > 1:
-        raise ValueError(
-            f"inconsistent feature widths across windows: {sorted(widths)} "
-            "(did antenna/subcarrier count change mid-run?)"
+    windows = [
+        w
+        async for w in _windows(
+            counted(),
+            window_size=window_size,
+            feature_config=feature_config,
+            rows_dropped=rows_dropped,
         )
-    return np.vstack(features).astype(np.float32), np.asarray(targets), row_count
+    ]
+    if not windows:
+        raise TrainingDataError(
+            f"no training windows: {row_count} rows fetched, none formed a full "
+            f"window of {window_size}. Rows dropped: {_describe_drops(rows_dropped)}. "
+            "Label longer stretches or lower window_size."
+        )
+
+    layouts = Counter(w.layout for w in windows)
+    layout, _ = layouts.most_common(1)[0]
+    for other, count in layouts.items():
+        if other != layout:
+            rows_dropped["other_layout"] += count * window_size
+    kept = [w for w in windows if w.layout == layout]
+
+    return Dataset(
+        x=np.vstack([w.features for w in kept]).astype(np.float32),
+        y=np.asarray([w.label for w in kept]),
+        receivers=np.asarray([w.receiver_id for w in kept]),
+        sessions=np.asarray([w.session for w in kept]),
+        layout=layout,
+        rows_fetched=row_count,
+        rows_used=len(kept) * window_size,
+        rows_dropped=rows_dropped,
+    )
 
 
-# ── Model fit / serialisation ─────────────────────────────────────────────────
+def _describe_drops(rows_dropped: Counter[str]) -> str:
+    if not rows_dropped:
+        return "none"
+    return ", ".join(f"{n} {reason}" for reason, n in sorted(rows_dropped.items()))
+
+
+def _check_dataset(data: Dataset, rooms: list[str], min_windows: int) -> None:
+    """Refuse a dataset that would give a misleading model."""
+    counts = Counter(data.y.tolist())
+    short = {room: counts.get(room, 0) for room in rooms if counts.get(room, 0) < min_windows}
+    if short:
+        detail = ", ".join(f"{room} has {n}" for room, n in sorted(short.items()))
+        bandwidth, n_amp, n_phase = data.layout
+        raise TrainingDataError(
+            f"not enough windows: {detail}; each room needs at least {min_windows}. "
+            f"Windows use the most common layout (bandwidth {bandwidth}, "
+            f"{n_amp} amplitude and {n_phase} phase values per row). Rows dropped: "
+            f"{_describe_drops(data.rows_dropped)}. Label more time in those rooms, "
+            "or leave them out of the job."
+        )
+
+
+# ── Model fit, evaluation, serialisation ──────────────────────────────────────
+
+
+def _new_classifier(params: RandomForestParams) -> RandomForestClassifier:
+    return RandomForestClassifier(
+        n_estimators=params.n_estimators,
+        max_depth=params.max_depth,
+        min_samples_leaf=params.min_samples_leaf,
+        class_weight=params.class_weight,
+        random_state=params.random_state,
+        n_jobs=-1,
+    )
+
+
+def _held_out_sessions(
+    data: Dataset, sessions_per_room: dict[str, set[int]], seed: int
+) -> np.ndarray:
+    """Pick whole sessions to hold out: about TEST_FRACTION of each room.
+
+    Sessions are tried in a seeded random order. One is held out when it
+    keeps the room under 1.5 times the target; if none fits, the smallest
+    is. At least one session always stays in training. Each room gets its
+    own random order, so adding a room to a job doesn't move another room's
+    split. Every room must have at least two sessions.
+    """
+    session_sizes = Counter(data.sessions.tolist())
+    room_sizes = Counter(data.y.tolist())
+    held_out: list[int] = []
+    for room in sorted(sessions_per_room):
+        sessions = sorted(sessions_per_room[room])
+        rng = np.random.default_rng([seed, zlib.crc32(room.encode())])
+        rng.shuffle(sessions)
+        target = TEST_FRACTION * room_sizes[room]
+        picked: list[int] = []
+        held = 0
+        for session in sessions:
+            if held >= target or len(picked) == len(sessions) - 1:
+                break
+            if held + session_sizes[session] <= 1.5 * target:
+                picked.append(session)
+                held += session_sizes[session]
+        if not picked:
+            picked = [min(sessions, key=lambda s: (session_sizes[s], s))]
+        held_out.extend(picked)
+    return np.isin(data.sessions, held_out)
+
+
+def _evaluate(
+    data: Dataset, sessions_per_room: dict[str, set[int]], params: RandomForestParams
+) -> dict[str, Any]:
+    """Score a model fitted without the held-out sessions."""
+    single = sorted(room for room, s in sessions_per_room.items() if len(s) < 2)
+    if single:
+        rooms = ", ".join(single)
+        verb = "has" if len(single) == 1 else "have"
+        return {
+            "skipped": (
+                f"{rooms} {verb} only one labeled session; label each room at least "
+                "twice to evaluate on data the model hasn't seen"
+            )
+        }
+
+    test = _held_out_sessions(data, sessions_per_room, params.random_state)
+    clf = _new_classifier(params)
+    clf.fit(data.x[~test], data.y[~test])
+    y_true = data.y[test]
+    y_pred = clf.predict(data.x[test])
+    test_receivers = data.receivers[test]
+    labels = sorted(sessions_per_room)
+    precision, recall, f1, support = precision_recall_fscore_support(
+        y_true, y_pred, labels=labels, zero_division=0
+    )
+    per_receiver = {
+        str(rid): float(accuracy_score(y_true[mask], y_pred[mask]))
+        for rid in sorted(set(test_receivers.tolist()))
+        for mask in [test_receivers == rid]
+    }
+    return {
+        "split": "held_out_sessions",
+        "train_windows": int((~test).sum()),
+        "test_windows": int(test.sum()),
+        "test_sessions": len(set(data.sessions[test].tolist())),
+        "accuracy": float(accuracy_score(y_true, y_pred)),
+        "f1_macro": float(np.mean(f1)),
+        "per_room": {
+            room: {
+                "precision": float(precision[i]),
+                "recall": float(recall[i]),
+                "f1": float(f1[i]),
+                "support": int(support[i]),
+            }
+            for i, room in enumerate(labels)
+        },
+        "per_receiver_accuracy": per_receiver,
+        "confusion_matrix": {
+            "labels": labels,
+            "rows": confusion_matrix(y_true, y_pred, labels=labels).tolist(),
+        },
+    }
+
+
+def _sessions_per_room(data: Dataset) -> dict[str, set[int]]:
+    sessions: dict[str, set[int]] = {}
+    for label, session in zip(data.y.tolist(), data.sessions.tolist(), strict=True):
+        sessions.setdefault(label, set()).add(session)
+    return sessions
+
+
+def _estimated_forest_bytes(data: Dataset, params: RandomForestParams) -> int:
+    """Upper bound on the fitted forest's size in memory.
+
+    A tree has at most ``2**(max_depth+1) - 1`` nodes and at most
+    ``2 * windows / min_samples_leaf - 1``. Each node costs about 64 bytes
+    plus one float64 per class.
+    """
+    n_windows = len(data.y)
+    n_classes = len(set(data.y.tolist()))
+    by_depth = 2 ** (params.max_depth + 1) - 1
+    by_samples = 2 * -(-n_windows // params.min_samples_leaf) - 1
+    nodes = min(by_depth, by_samples)
+    return params.n_estimators * nodes * (64 + 8 * n_classes)
+
+
+def _check_budget(data: Dataset, params: RandomForestParams) -> None:
+    """Refuse a job whose forest could exhaust Nornir's memory."""
+    estimate = _estimated_forest_bytes(data, params)
+    if estimate > MAX_FOREST_BYTES:
+        raise TrainingDataError(
+            f"model too large: up to {estimate / 2**30:.1f} GiB for {len(data.y)} "
+            f"windows, over the {MAX_FOREST_BYTES / 2**30:.0f} GiB limit. Lower "
+            "n_estimators or max_depth, raise min_samples_leaf or window_size, or "
+            "train on a shorter period."
+        )
 
 
 def _fit_model(
-    x: np.ndarray, y: np.ndarray, hyperparams: dict[str, Any]
+    data: Dataset, params: RandomForestParams
 ) -> tuple[RandomForestClassifier, dict[str, Any]]:
-    x_train, x_test, y_train, y_test = train_test_split(
-        x, y, test_size=0.2, random_state=hyperparams.get("random_state", 42), stratify=y
-    )
-    clf = RandomForestClassifier(**hyperparams)
+    """Evaluate on held-out sessions, then fit the final model on everything."""
+    eval_start = time.perf_counter()
+    evaluation = _evaluate(data, _sessions_per_room(data), params)
+    eval_duration = time.perf_counter() - eval_start
+
     fit_start = time.perf_counter()
-    clf.fit(x_train, y_train)
+    clf = _new_classifier(params)
+    clf.fit(data.x, data.y)
     fit_duration = time.perf_counter() - fit_start
     training_duration_seconds.observe(fit_duration)
-
-    y_pred = clf.predict(x_test)
-    metrics = {
-        "accuracy": float(accuracy_score(y_test, y_pred)),
-        "f1_macro": float(f1_score(y_test, y_pred, average="macro")),
-        "n_train_windows": int(len(x_train)),
-        "n_test_windows": int(len(x_test)),
-        "feature_dim": int(x.shape[1]),
+    return clf, {
+        "accuracy": evaluation.get("accuracy"),
+        "f1_macro": evaluation.get("f1_macro"),
+        "evaluation": evaluation,
+        "feature_dim": int(data.x.shape[1]),
         "fit_duration_s": round(fit_duration, 3),
+        "evaluation_duration_s": round(eval_duration, 3),
         "classes": sorted(clf.classes_.tolist()),
     }
-    return clf, metrics
 
 
 def _serialize(clf: RandomForestClassifier) -> bytes:
     buf = io.BytesIO()
     joblib.dump(clf, buf, compress=3)
     return buf.getvalue()
+
+
+def _dataset_summary(data: Dataset, spec: JobSpec) -> dict[str, Any]:
+    sessions_per_room = _sessions_per_room(data)
+    return {
+        "time_start": spec.time_start.isoformat(),
+        "time_end": spec.time_end.isoformat(),
+        "rooms": spec.rooms,
+        "rows_fetched": data.rows_fetched,
+        "rows_used": data.rows_used,
+        "rows_dropped": dict(sorted(data.rows_dropped.items())),
+        "windows": int(len(data.y)),
+        "windows_per_room": dict(sorted(Counter(data.y.tolist()).items())),
+        "sessions_per_room": {r: len(s) for r, s in sorted(sessions_per_room.items())},
+        "windows_per_receiver": {
+            str(r): n for r, n in sorted(Counter(data.receivers.tolist()).items())
+        },
+        "layout": {
+            "bandwidth": data.layout[0],
+            "amplitude_values": data.layout[1],
+            "phase_values": data.layout[2],
+        },
+    }
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
@@ -160,49 +441,53 @@ async def run_job(
     """Train one job end-to-end.
 
     Returns ``(model_bytes, metrics, feature_config_dict)``. Raises on any
-    failure — the caller (main.py) reports to Freki.
+    failure, and the caller (main.py) reports the message to Freki.
     """
-    spec = job["spec"]
-    feature_config = FeatureConfig.model_validate(spec.get("feature_config") or {})
-    window_size = int(spec.get("hyperparams", {}).get("window_size", DEFAULT_WINDOW_SIZE))
-    hyperparams = {**DEFAULT_HYPERPARAMS, **spec.get("hyperparams", {})}
-    # window_size is a windowing knob, not an sklearn parameter.
-    hyperparams.pop("window_size", None)
+    spec = JobSpec.model_validate(job["spec"])
+    if spec.model_type != "random_forest":  # pragma: no cover — JobSpec allows only this
+        raise TrainingDataError(f"unsupported model_type {spec.model_type!r}")
+    params = spec.hyperparams
 
     log.info(
         "train.started",
         job_id=job["id"],
-        rooms=spec["rooms"],
-        window_size=window_size,
-        feature_version=feature_config.version,
+        rooms=spec.rooms,
+        window_size=params.window_size,
+        feature_version=spec.feature_config.version,
     )
 
     row_stream = client.iter_training_data(
-        time_start=spec["time_start"],
-        time_end=spec["time_end"],
-        rooms=spec["rooms"],
+        time_start=spec.time_start.isoformat(),
+        time_end=spec.time_end.isoformat(),
+        rooms=spec.rooms,
     )
-    x, y, row_count = await _collect_windows(
-        row_stream, window_size=window_size, feature_config=feature_config
+    data = await _collect(
+        row_stream, window_size=params.window_size, feature_config=spec.feature_config
     )
-    rows_fetched.observe(row_count)
-
+    rows_fetched.observe(data.rows_fetched)
+    summary = _dataset_summary(data, spec)
     log.info(
         "train.dataset_built",
         job_id=job["id"],
-        rows=row_count,
-        windows=int(len(y)),
-        classes=sorted(set(y.tolist())),
+        rows=data.rows_fetched,
+        rows_dropped=summary["rows_dropped"],
+        windows=summary["windows"],
+        windows_per_room=summary["windows_per_room"],
     )
+    _check_dataset(data, spec.rooms, spec.min_windows_per_room)
+    _check_budget(data, params)
 
-    # fit and serialize are CPU-bound and synchronous; run them off the event
-    # loop so the daemon's job/daemon heartbeats keep flowing. A fit that
+    # Fit and serialize are CPU-bound and synchronous; run them off the event
+    # loop so the daemon's job and daemon heartbeats keep flowing. A fit that
     # blocked the loop past ORPHAN_TIMEOUT_S would let Freki's reaper mark the
     # job orphaned and requeue it mid-train (#60).
-    clf, metrics = await asyncio.to_thread(_fit_model, x, y, hyperparams)
-    metrics["n_rows_fetched"] = row_count
-    metrics["window_size"] = window_size
-    metrics["feature_version"] = FEATURE_VERSION
+    clf, metrics = await asyncio.to_thread(_fit_model, data, params)
+    metrics.update(
+        model_type=spec.model_type,
+        window_size=params.window_size,
+        feature_version=FEATURE_VERSION,
+        dataset=summary,
+    )
 
     model_bytes = await asyncio.to_thread(_serialize, clf)
     log.info(
@@ -210,7 +495,8 @@ async def run_job(
         job_id=job["id"],
         accuracy=metrics["accuracy"],
         f1_macro=metrics["f1_macro"],
+        evaluation_skipped=metrics["evaluation"].get("skipped"),
         model_bytes=len(model_bytes),
     )
 
-    return model_bytes, metrics, feature_config.model_dump(mode="json")
+    return model_bytes, metrics, spec.feature_config.model_dump(mode="json")
