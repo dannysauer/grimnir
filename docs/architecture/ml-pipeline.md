@@ -97,18 +97,22 @@ Before fitting, every room in the job needs at least `min_windows_per_room`
 windows, default 10. A job that falls short fails with a message naming each
 short room and its count, the layout kept, and the dropped counts. Nornir
 also estimates the forest's worst-case size from the window count, the
-classes, and the hyperparameters, and refuses a job over 4 GiB.
+classes, and the hyperparameters, and refuses a job over 512 MiB, so that
+Völva can load the model within its 1 GiB memory limit. While reading the
+data, Nornir stops a job that passes 1,000,000 windows, or that has more than
+100,000 rows waiting in partial windows across receivers, as a flood of
+spoofed receivers would.
 
 Nornir then scores the model on sessions it didn't train on. For each room it
 holds out whole sessions, about a fifth of that room's windows. It tries the
 room's sessions in a random order seeded from `random_state` and the room's
 name, and takes each one that keeps the room's held-out total at or under 1.5
 times that fifth, stopping once it reaches the fifth. If none fits, it takes
-the smallest. At least one session always stays
-in training. Because each room is seeded by its own name, adding a room to a
-job doesn't move another room's split. It fits a scikit-learn
-`RandomForestClassifier` on the rest, with classes weighted by how rare they
-are, and records accuracy, macro F1, precision and recall per room, accuracy
+the smallest. At least one session always stays in training. Because each
+room is seeded by its own name, adding a room to a job doesn't reshuffle
+another room's sessions. It fits a scikit-learn `RandomForestClassifier` on
+the rest, by default with classes weighted by how rare they are, and records
+accuracy, macro F1, precision and recall per room, accuracy
 per receiver, and a confusion matrix. If any room has only one session,
 there's nothing honest to hold out, so the evaluation is skipped and says why.
 Finally it fits the model it uploads on every window.
@@ -133,9 +137,12 @@ It follows `/api/csi-stream` and keeps a window per receiver. It judges each
 row's layout the way Nornir does and drops a row it can't use. When the model
 recorded the layout it was trained on, Völva also drops rows of any other
 layout, since they'd give a vector of the wrong width. A change in a
-receiver's layout ends its partial window. `volva_csi_rows_dropped_total`
-counts each by reason. Each full window gives that receiver one vote: a room, `empty`, or nothing when the
-classifier's top class is below `MIN_CONFIDENCE`. Völva keeps each receiver's
+receiver's layout, or a gap of more than a minute in its rows, ends its
+partial window, so Völva never votes on a window of a kind Nornir wouldn't
+train on. `volva_csi_rows_dropped_total` counts each dropped row by reason.
+
+Each full window gives that receiver one vote: a room, `empty`, or nothing
+when the classifier's top class is below `MIN_CONFIDENCE`. Völva keeps each receiver's
 last five votes and drops any older than `VOTE_MAX_AGE_S`. Each receiver's
 most common remaining vote is its answer, with a tie going to the newest
 vote. Then:

@@ -57,11 +57,15 @@ seen in any form says how it will do on a new day.
 - A row that can't join a window MUST be dropped, not fail the job, and every
   row fetched MUST be either used or counted under a reason. When windows
   come in more than one layout, the most common one wins.
-- Völva MUST judge rows by the same layout rule, drop and count the ones it
-  can't use, and drop rows of a layout other than the one the model recorded.
+- Völva MUST judge rows by the same layout and gap rules, drop and count the
+  ones it can't use, and drop rows of a layout other than the one the model
+  recorded.
 - Freki MUST reject a job spec with an unknown key, at any level, or a
   setting outside its bounds, when the job is created. Nornir MUST refuse,
-  before fitting, a forest whose worst-case size is over 4 GiB.
+  before fitting, a forest whose worst-case size is over 512 MiB, and MUST
+  stop reading a job's data before its windows or buffered rows exceed fixed
+  caps, so no job can fill Nornir's memory or produce a model Völva can't
+  load.
 
 ## Consequences
 
@@ -91,9 +95,19 @@ seen in any form says how it will do on a new day.
 - One receiver that changes layout often, or sends rows of many shapes, loses
   its partial windows each time. Nornir buffers at most one window per
   receiver, so it can't be made to hold more.
-- The 4 GiB check bounds the fitted forest, not everything. Nornir has no
-  memory limit in Compose or Helm, and a cancelled job's fit still runs to
-  the end.
+- The 512 MiB check is a worst case; measured forests came to 3 to 43% of
+  the estimate, so it refuses some jobs that would have fit. Deep trees on a
+  lot of data hit it first. Loading a model takes about twice the forest's
+  size, which keeps the largest allowed model inside Völva's 1 GiB limit.
+- The caps bound memory, not time. A job near them can still fit for hours,
+  a cancelled job's fit runs to the end, and Freki requeues a job whose
+  daemon died with no limit on attempts. Nornir has no memory limit in
+  Compose or Helm, Freki doesn't cap the upload size, and Völva doesn't
+  check a model's size before loading it.
+  [#136](https://github.com/dannysauer/grimnir/issues/136) tracks these.
+- Adding a room to a job doesn't reshuffle another room's sessions, but it
+  can change them: the new room's rows can split a session that a short
+  stretch of that room used to bridge, or change which layout wins.
 
 ## Alternatives considered
 

@@ -80,16 +80,19 @@ async def test_windows_never_span_a_label_change_or_a_gap() -> None:
 
 # Verifies GRM-043: a receiver's own gap ends its window.
 async def test_a_window_never_spans_one_receivers_outage() -> None:
-    # Receiver 1 streams for 10 minutes. Receiver 2 sends 3 rows, goes quiet
-    # for 9 minutes, and comes back for 5: those 3 rows must not join them.
+    # Receiver 1 streams for 10 minutes. Receiver 2 sends 3 rows at level 100,
+    # goes quiet for 9 minutes, and comes back for 7 at level 1: the 3 must
+    # not join them.
     rows = _session(0, "kitchen", 1, 6000)
-    rows += _session(0, "kitchen", 1, 3, receiver_id=2)
-    rows += _session(540, "kitchen", 1, 5, receiver_id=2)
+    rows += _session(0, "kitchen", 100, 3, receiver_id=2)
+    rows += _session(540, "kitchen", 1, 7, receiver_id=2)
 
     data = await _collect(_by_time(rows))
 
-    assert data.rows_dropped == {"incomplete_window": 3}
-    assert (data.receivers == 2).sum() == 1
+    assert data.rows_dropped == {"incomplete_window": 5}  # the 3, and 2 at the end
+    receiver_2 = data.x[data.receivers == 2]
+    assert len(receiver_2) == 1
+    assert receiver_2[0, 0] == pytest.approx(1.0, abs=0.05)  # mean amplitude
 
 
 async def test_an_odd_row_is_dropped_and_counted_not_fatal() -> None:
@@ -138,6 +141,43 @@ async def test_the_most_common_layout_wins_and_the_rest_is_counted() -> None:
     assert data.x.shape == (2, 8)  # mean and variance of 4 values
     # 5 rows made a width-8 window that wasn't kept; 2 never filled one.
     assert data.rows_dropped == {"other_layout": 5, "incomplete_window": 2}
+
+
+async def test_a_job_with_too_many_windows_stops_while_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(train, "MAX_WINDOWS", 3)
+    read: list[int] = []
+
+    async def _counting(rows: list[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
+        for i, row in enumerate(rows):
+            read.append(i)
+            yield row
+
+    with pytest.raises(train.TrainingDataError, match="over 3 windows"):
+        await train._collect(
+            _counting(_session(0, "kitchen", 1, 100)), window_size=5, feature_config=FeatureConfig()
+        )
+    assert len(read) == 20  # stopped at the fourth window, not the twentieth
+
+
+async def test_a_flood_of_receivers_stops_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(train, "MAX_BUFFERED_ROWS", 10)
+    # 11 receivers, 1 row each, none fills a window of 5.
+    rows = [_row(0.01 * rid, "kitchen", 1, receiver_id=rid) for rid in range(11)]
+
+    with pytest.raises(train.TrainingDataError, match="over 10 rows waiting.*11 receivers"):
+        await _collect(rows)
+
+
+async def test_buffered_rows_are_released_when_a_window_forms(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(train, "MAX_BUFFERED_ROWS", 5)
+
+    data = await _collect(_session(0, "kitchen", 1, 50))
+
+    assert len(data.y) == 10
 
 
 async def test_no_full_window_fails_with_a_clear_message() -> None:
@@ -204,17 +244,32 @@ async def test_a_large_session_is_not_held_out_when_a_small_one_fits(seed: int) 
     assert int(test[data.y == "kitchen"].sum()) == 3
 
 
-async def test_adding_a_room_does_not_move_another_rooms_split() -> None:
-    two = await _dataset(("kitchen", 1, 6), ("office", 9, 6), ("kitchen", 1, 6), ("office", 9, 6))
-    three = await _dataset(
-        ("kitchen", 1, 6), ("office", 9, 6), ("kitchen", 1, 6), ("office", 9, 6),
-        ("garage", 5, 6), ("garage", 5, 6),
-    )  # fmt: skip
+# Ten 2-window sessions per room, so many choices fit and the shuffle decides.
+SMALL_SESSIONS = [("kitchen", 1, 2), ("office", 9, 2)] * 10
 
-    for room in ("kitchen", "office"):
-        held_two = set(two.sessions[_held_out(two, 7) & (two.y == room)].tolist())
-        held_three = set(three.sessions[_held_out(three, 7) & (three.y == room)].tolist())
-        assert held_two == held_three
+
+def _held_sessions(data: train.Dataset, seed: int, room: str) -> frozenset[int]:
+    return frozenset(data.sessions[_held_out(data, seed) & (data.y == room)].tolist())
+
+
+async def test_the_seed_chooses_which_sessions_are_held_out() -> None:
+    data = await _dataset(*SMALL_SESSIONS)
+
+    choices = {_held_sessions(data, seed, "kitchen") for seed in range(10)}
+
+    assert len(choices) > 1
+    assert all(len(held) == 2 for held in choices)  # 4 of 20 windows: a fifth
+
+
+async def test_adding_a_room_does_not_reshuffle_another_rooms_sessions() -> None:
+    # "garage" sorts first, so one random stream shared by every room in
+    # sorted order would shift kitchen's and office's choices.
+    two = await _dataset(*SMALL_SESSIONS)
+    three = await _dataset(*SMALL_SESSIONS, ("garage", 5, 2), ("garage", 5, 2))
+
+    for seed in range(10):
+        for room in ("kitchen", "office"):
+            assert _held_sessions(two, seed, room) == _held_sessions(three, seed, room)
 
 
 class _FixedClassifier:
@@ -384,7 +439,8 @@ async def test_run_job_counts_one_odd_width_row_and_still_trains(
     dataset = metrics["dataset"]
     assert dataset["rows_fetched"] == 61
     assert dataset["layout"] == {"bandwidth": 20, "amplitude_values": 4, "phase_values": 0}
-    assert dataset["rows_dropped"]["layout_change"] >= 1
+    # 2 narrow rows and then the wide row end their windows.
+    assert dataset["rows_dropped"]["layout_change"] == 3
     assert dataset["rows_used"] + sum(dataset["rows_dropped"].values()) == 61
 
 

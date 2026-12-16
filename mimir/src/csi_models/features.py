@@ -56,6 +56,10 @@ class FeatureConfig(BaseModel):
         return self
 
 
+# A receiver's rows further apart than this can't share a window, in training
+# or inference. At 10 Hz beacons a minute of silence is an outage, not jitter.
+MAX_ROW_GAP_S = 60.0
+
 # (bandwidth, amplitude values, phase values). A channel the config doesn't
 # use counts as 0 values, so it can't split rows that extract the same way.
 Layout = tuple[int, int, int]

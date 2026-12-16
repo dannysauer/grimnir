@@ -151,7 +151,9 @@ misspelled setting fails when the job is created rather than being ignored.
 
 The bounds keep one job from tying up Nornir for hours or exhausting its
 memory. Nornir also refuses a job, before fitting, when the forest's
-worst-case size is over 4 GiB; the error names the settings to lower.
+worst-case size is over 512 MiB, and while reading the data, once it has
+more than 1,000,000 windows or more than 100,000 rows waiting in partial
+windows across receivers. Each error names what to change.
 
 The spec model is `JobSpec` in `mimir/src/csi_models/training_spec.py`.
 

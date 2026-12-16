@@ -34,8 +34,9 @@ def _model(
     )
 
 
-def _row(width: int = 2, receiver_id: int = 7) -> dict[str, Any]:
+def _row(width: int = 2, receiver_id: int = 7, t: float = 0.0) -> dict[str, Any]:
     return {
+        "time": datetime.fromtimestamp(1_780_000_000 + t, tz=UTC).isoformat(),
         "receiver_id": receiver_id,
         "bandwidth": 20,
         "amplitude": [1.0] * width,
@@ -318,6 +319,21 @@ def test_handle_row_ends_the_window_when_a_receivers_layout_changes(
 
     assert _dropped("layout_change") == before + 2
     assert votes == [4]  # the one full window is all width 4
+
+
+def test_handle_row_ends_the_window_when_a_receiver_goes_quiet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(predict, "_predict_once", lambda model, buf, conf: "kitchen")
+    model = _model(ROOMS)
+    receivers: dict[int, predict._ReceiverState] = {}
+    before = _dropped("gap")
+
+    for t in [0.0, 0.1, 61.0]:  # a minute of silence before the third row
+        assert predict._handle_row(_row(t=t), model, receivers, 3, 0.0) is False
+
+    assert _dropped("gap") == before + 2
+    assert len(receivers[7].buf) == 1
 
 
 class _RecordingFreki:

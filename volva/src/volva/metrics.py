@@ -34,7 +34,7 @@ active_model_id = Gauge(
 csi_rows_dropped = Counter(
     "volva_csi_rows_dropped_total",
     "CSI rows left out of a prediction window",
-    ["reason"],  # "bad_row" | "other_layout" | "layout_change"
+    ["reason"],  # "bad_row" | "other_layout" | "layout_change" | "gap"
 )
 
 csi_rows_consumed = Counter(

@@ -41,7 +41,7 @@ from typing import Any
 import httpx
 import numpy as np
 import structlog
-from csi_models.features import Layout, extract_features, row_layout
+from csi_models.features import MAX_ROW_GAP_S, Layout, extract_features, row_layout
 from httpx_sse import aconnect_sse
 
 from .metrics import (
@@ -77,8 +77,9 @@ Vote = str | None
 @dataclass
 class _ReceiverState:
     buf: list[dict[str, Any]] = field(default_factory=list)
-    # The layout of the rows in buf.
+    # The layout of the rows in buf, and when the last one was sent.
     layout: Layout | None = None
+    last_time: datetime | None = None
     # (vote, time.monotonic() when it was cast)
     votes: deque[tuple[Vote, float]] = field(default_factory=lambda: deque(maxlen=VOTE_HISTORY))
 
@@ -247,6 +248,13 @@ async def publish_loop(
             continue
 
 
+def _row_time(row: dict[str, Any]) -> datetime | None:
+    try:
+        return datetime.fromisoformat(row["time"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def _handle_row(
     row: dict[str, Any],
     model: ActiveModel,
@@ -269,6 +277,17 @@ def _handle_row(
         csi_rows_dropped.labels(reason="other_layout").inc()
         return False
     rs = receivers.setdefault(rid, _ReceiverState())
+    row_time = _row_time(row)
+    if (
+        rs.buf
+        and row_time is not None
+        and rs.last_time is not None
+        and (row_time - rs.last_time).total_seconds() > MAX_ROW_GAP_S
+    ):
+        # Nornir never trains on a window that spans a receiver's outage.
+        csi_rows_dropped.labels(reason="gap").inc(len(rs.buf))
+        rs.buf.clear()
+    rs.last_time = row_time
     if rs.layout != layout:
         # One window feeds one vector, so a layout change ends the window.
         if rs.buf:

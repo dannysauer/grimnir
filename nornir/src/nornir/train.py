@@ -14,7 +14,8 @@ train.py — run one training job end-to-end.
    out is counted by reason in the model's metrics.
 4. Check the dataset before fitting: every room in the job needs at least
    ``min_windows_per_room`` windows, and the forest's worst-case size must fit
-   under ``MAX_FOREST_BYTES``.
+   under ``MAX_FOREST_BYTES``. ``MAX_WINDOWS`` and ``MAX_BUFFERED_ROWS`` stop a
+   job early, while the data is read, before it can fill Nornir's memory.
 5. Evaluate on held-out sessions, when every room has at least two sessions,
    and store accuracy, macro F1, per-room precision and recall, per-receiver
    accuracy, and a confusion matrix.
@@ -41,6 +42,7 @@ import numpy as np
 import structlog
 from csi_models.features import (
     FEATURE_VERSION,
+    MAX_ROW_GAP_S,
     FeatureConfig,
     Layout,
     extract_features,
@@ -56,13 +58,22 @@ from .metrics import rows_fetched, training_duration_seconds
 log = structlog.get_logger(__name__)
 
 # Rows further apart than this belong to different sessions, even under the
-# same label. At 10 Hz beacons a minute of silence is an outage, not jitter.
-SESSION_GAP_S = 60.0
+# same label.
+SESSION_GAP_S = MAX_ROW_GAP_S
 # Share of each room's windows to hold out for evaluation, by whole sessions.
 TEST_FRACTION = 0.2
 # Refuse a job whose forest could take more memory than this. The estimate is
-# a worst case, so most forests under it are far smaller.
-MAX_FOREST_BYTES = 4 * 2**30
+# a worst case; real forests measure 3 to 43% of it. Völva's memory limit is
+# 1 GiB, and loading a model takes about twice the forest's size, so a model
+# Nornir can build must stay well under half of that.
+MAX_FOREST_BYTES = 512 * 2**20
+# Refuse a job before it has built more windows than this, so a long time
+# range at a small window_size can't fill Nornir's memory.
+MAX_WINDOWS = 1_000_000
+# Rows held in partial windows across every receiver at once. Geri registers
+# any receiver that sends packets, so this bounds what a flood of new
+# receivers can make Nornir hold.
+MAX_BUFFERED_ROWS = 100_000
 
 
 class TrainingDataError(ValueError):
@@ -116,14 +127,17 @@ async def _windows(
     buffered rows never exceed one window per receiver.
     """
     buffers: dict[int, _Buffer] = {}
+    buffered = 0
     session = -1
     last_label: str | None = None
     last_time: datetime | None = None
 
     def discard(rid: int, reason: str) -> None:
+        nonlocal buffered
         dropped = buffers.pop(rid)
         if dropped.rows:
             rows_dropped[reason] += len(dropped.rows)
+            buffered -= len(dropped.rows)
 
     async for row in row_stream:
         row_time = datetime.fromisoformat(row["time"])
@@ -155,6 +169,13 @@ async def _windows(
             buf = buffers[rid] = _Buffer(layout=layout, last_time=row_time)
         buf.rows.append(row)
         buf.last_time = row_time
+        buffered += 1
+        if buffered > MAX_BUFFERED_ROWS:
+            raise TrainingDataError(
+                f"over {MAX_BUFFERED_ROWS} rows waiting in partial windows across "
+                f"{len(buffers)} receivers at {row['time']}. That many receivers "
+                "sending at once is likely spoofed packets; check the receivers table."
+            )
         if len(buf.rows) >= window_size:
             yield _Window(
                 features=extract_features(buf.rows, feature_config),
@@ -163,6 +184,7 @@ async def _windows(
                 session=session,
                 layout=layout,
             )
+            buffered -= len(buf.rows)
             buf.rows = []
 
     for rid in list(buffers):
@@ -185,15 +207,19 @@ async def _collect(
             row_count += 1
             yield r
 
-    windows = [
-        w
-        async for w in _windows(
-            counted(),
-            window_size=window_size,
-            feature_config=feature_config,
-            rows_dropped=rows_dropped,
-        )
-    ]
+    windows: list[_Window] = []
+    async for w in _windows(
+        counted(),
+        window_size=window_size,
+        feature_config=feature_config,
+        rows_dropped=rows_dropped,
+    ):
+        windows.append(w)
+        if len(windows) > MAX_WINDOWS:
+            raise TrainingDataError(
+                f"over {MAX_WINDOWS} windows after {row_count} rows. Train on a "
+                "shorter period or raise window_size."
+            )
     if not windows:
         raise TrainingDataError(
             f"no training windows: {row_count} rows fetched, none formed a full "
@@ -264,8 +290,8 @@ def _held_out_sessions(
     Sessions are tried in a seeded random order. One is held out when it
     keeps the room under 1.5 times the target; if none fits, the smallest
     is. At least one session always stays in training. Each room gets its
-    own random order, so adding a room to a job doesn't move another room's
-    split. Every room must have at least two sessions.
+    own random order, so adding a room to a job doesn't reshuffle another
+    room's sessions. Every room must have at least two sessions.
     """
     session_sizes = Counter(data.sessions.tolist())
     room_sizes = Counter(data.y.tolist())
@@ -278,6 +304,8 @@ def _held_out_sessions(
         picked: list[int] = []
         held = 0
         for session in sessions:
+            # The 1.5x cap keeps held-out windows under 30% of the room, so
+            # this loop can't take every session; the length check is a guard.
             if held >= target or len(picked) == len(sessions) - 1:
                 break
             if held + session_sizes[session] <= 1.5 * target:
@@ -371,7 +399,7 @@ def _check_budget(data: Dataset, params: RandomForestParams) -> None:
     if estimate > MAX_FOREST_BYTES:
         raise TrainingDataError(
             f"model too large: up to {estimate / 2**30:.1f} GiB for {len(data.y)} "
-            f"windows, over the {MAX_FOREST_BYTES / 2**30:.0f} GiB limit. Lower "
+            f"windows, over the {MAX_FOREST_BYTES / 2**30:.1f} GiB limit. Lower "
             "n_estimators or max_depth, raise min_samples_leaf or window_size, or "
             "train on a shorter period."
         )
