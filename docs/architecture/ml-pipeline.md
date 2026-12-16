@@ -43,8 +43,9 @@ failed by the orphan reaper, keeps training and still uploads its model
 
 A label is a time range, a room, and an occupant count. Training uses only
 the room name. The occupant count includes pets and never reaches the trainer
-([#14](https://github.com/dannysauer/grimnir/issues/14)). `empty` is an
-ordinary room name, not a separate "nobody here" state.
+([#14](https://github.com/dannysauer/grimnir/issues/14)). To the label code,
+`empty` is an ordinary room name. Völva treats a prediction of it as the
+nobody-home state.
 
 ## Features
 
@@ -88,32 +89,45 @@ Völva polls Freki for the active model and swaps it in when the id changes.
 It refuses a model whose `feature_config.version` differs from its own
 `FEATURE_VERSION`, and keeps serving the previous model when a refresh fails.
 
-It follows `/api/csi-stream` and keeps a sliding window per receiver. Each
-full window yields one predicted room for that receiver. Völva keeps the last
-five predictions per receiver, takes each receiver's most common one, and
-reports `human_count: 1` for every room that some receiver chose and `0` for
-the rest.
+It follows `/api/csi-stream` and keeps a window per receiver. Each full
+window gives that receiver one vote: a room, `empty`, or nothing when the
+classifier's top class is below `MIN_CONFIDENCE`. Völva keeps each receiver's
+last five votes and drops any older than `VOTE_MAX_AGE_S`. Each receiver's
+most common remaining vote is its answer, with a tie going to the newest
+vote. Then:
 
-It publishes to `PUT /api/predictions/current` only when the result changes.
-A reader can't tell a prediction that's still true from one published before
-Völva stopped.
+- If any receiver's answer is a room, the state is `occupied`. Every room a
+  receiver chose gets `human_count: 1`, and the rest get 0.
+- If every receiver with fresh votes answers `empty`, the state is `empty`
+  and every room gets 0. One unsure receiver is enough to stop it, because a
+  false empty house is the expensive mistake for an automation. `empty` is a
+  training label for this state, not a room in the output.
+- Otherwise the state is `unknown`, with no rooms. That's also the state with
+  no active model, and once the CSI stream has been down longer than
+  `VOTE_MAX_AGE_S`. A model swap drops every vote.
 
-`/health` returns `503` when the model-refresh loop or the inference loop has
-stopped.
+Völva checks once a second, publishes to `PUT /api/predictions/current` when
+the state changes, and republishes every `PUBLISH_INTERVAL_S` seconds while it
+doesn't. Each
+envelope carries `ttl_seconds`, and Freki marks it stale once it's older than
+that, so a reader can tell a current prediction from the last one Völva sent
+before it stopped. The [API reference](../api-reference.md#predictions) has
+the envelope.
+
+`/health` returns `503` when the model-refresh, inference, or publishing loop
+has stopped.
 
 ## What the pipeline can't do yet
 
-- It can't report an empty house. With no `empty` training data the
-  classifier always picks a room, and with it, `empty` shows up as an occupied
-  room.
+- It reports an empty house only if it was trained on `empty` labels.
+  Without them, the classifier always picks a room.
 - It can't place two people. Each receiver votes for one room, and the votes
   are merged, so a second "occupied" room usually means two receivers
-  disagreed.
+  disagreed. [#135](https://github.com/dannysauer/grimnir/issues/135) tracks
+  one model across all receivers.
 - It can't tell a pet from a person, or one person from another.
 - It can't measure anything periodic, such as breathing. Window statistics
   throw away the time series, and the samples have no capture timestamps.
 
 The [sensing roadmap](../design/2026-11-15-sensing-roadmap.md) design doc
 covers what would have to change for each of these.
-[#110](https://github.com/dannysauer/grimnir/issues/110) tracks the empty
-state and prediction expiry.

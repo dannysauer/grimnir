@@ -145,28 +145,64 @@ the same environment variable is configured for the daemon.
 
 ## Predictions
 
-Volva writes current prediction state to Freki. Home Assistant and dashboards
-can read or subscribe to the Freki state.
+Völva writes the current prediction to Freki. Home Assistant and dashboards
+read it or subscribe to it.
 
 | Method | Path | Query or body | Description |
 |--------|------|---------------|-------------|
-| PUT | `/api/predictions/current` | JSON `timestamp`, `model_id`, `rooms` | Stores the latest prediction envelope in Postgres. Returns `204`. |
-| GET | `/api/predictions/current` | None | Returns the current prediction envelope or `404` if none has been published. |
-| GET | `/api/predictions/stream` | None | SSE stream that emits whenever the current prediction row changes. |
+| PUT | `/api/predictions/current` | The envelope below, without `updated_at` and `stale` | Stores the latest envelope in Postgres. Returns `204`, or `422` when the fields disagree. |
+| GET | `/api/predictions/current` | None | Returns the current envelope, or `404` if none has been published. |
+| GET | `/api/predictions/stream` | None | SSE stream that emits the envelope each time Völva publishes it, at least every `PUBLISH_INTERVAL_S` seconds, and once more when it goes stale. |
 
-Prediction envelope shape:
+A reader gets:
 
 ```json
 {
-  "timestamp": "2026-04-17T12:00:00Z",
+  "timestamp": "2026-12-16T12:00:00Z",
   "model_id": 3,
+  "state": "occupied",
   "rooms": {
-    "kitchen": {
-      "human_count": 1
-    }
-  }
+    "kitchen": {"human_count": 1},
+    "office": {"human_count": 0}
+  },
+  "ttl_seconds": 60,
+  "updated_at": "2026-12-16T12:00:00.412Z",
+  "stale": false
 }
 ```
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `timestamp` | ISO 8601 | When Völva built the envelope, by Völva's clock. |
+| `model_id` | integer or `null` | The model that made the prediction. `null` only when the state is `unknown` because no model is active. |
+| `state` | `occupied`, `empty`, or `unknown` | See below. |
+| `rooms` | object | Room name, 1 to 64 characters, to `{"human_count": n}` with `n` from 0 to 100. At most 256 rooms. |
+| `ttl_seconds` | integer, 1 to 3600 | How long the envelope stays current after Freki stores it. |
+| `updated_at` | ISO 8601 | When Freki stored it, by the database clock. Not sent by Völva. |
+| `stale` | boolean | True once `updated_at` is more than `ttl_seconds` old, by the database clock. Not sent by Völva. |
+
+The three states:
+
+- `occupied`: at least one room has `human_count` above 0.
+- `empty`: nobody is home. Every room listed has `human_count` 0. The seeded
+  `empty` room is a training label for this state, and Freki refuses it as a
+  key in `rooms`.
+- `unknown`: Völva can't say, and `rooms` is empty. It has no active model, no
+  receiver has voted in the last `VOTE_MAX_AGE_S` seconds, as when the CSI
+  stream is down, or no receiver chose a room and at least one wasn't sure
+  enough to choose anything. The
+  [ML pipeline page](architecture/ml-pipeline.md#inference) has the voting
+  rules.
+
+Check `stale` before trusting the rest. A stale envelope is the last thing
+Völva said before it stopped publishing, and says nothing about now. Völva
+republishes every `PUBLISH_INTERVAL_S` seconds, so a running Völva never lets
+it go stale.
+
+A row stored before `state` and `ttl_seconds` existed is read with a
+60-second TTL and a state from its counts: `occupied` when a room other than
+`empty` has someone in it, `empty` when only the `empty` room does, and
+`unknown` otherwise. The `empty` key is dropped from `rooms`.
 
 ## Volva Service Endpoints
 
@@ -198,6 +234,10 @@ debugging API or stream behavior:
 | Geri | `ACK_INTERVAL_S` | `5` | Minimum seconds between UDP ACKs sent to the same Muninn sender address. |
 | Volva | `WINDOW_SIZE` | `50` | CSI rows per receiver window used for live inference. |
 | Volva | `MODEL_REFRESH_S` | `30` | Active-model refresh interval. |
+| Volva | `PUBLISH_INTERVAL_S` | `15` | Seconds between publishes of an unchanged prediction. A change is published at once. |
+| Volva | `PREDICTION_TTL_S` | `60` | The `ttl_seconds` Völva sends. Must be at least twice `PUBLISH_INTERVAL_S` and at most 3600, or Völva won't start. |
+| Volva | `VOTE_MAX_AGE_S` | `30` | Seconds a receiver's vote counts. With no fresh vote from any receiver, the state is `unknown`. Keep it well above the time a window takes to fill, `WINDOW_SIZE` rows at the beacon rate: 5 s at 10 Hz. |
+| Volva | `MIN_CONFIDENCE` | `0` | Class probability below which a window names no room, from 0 to 1. `0` turns the check off. Ignored, with a warning in the log, for a model that can't report probabilities. |
 
 ## Source of Truth
 

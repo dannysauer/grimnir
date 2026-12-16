@@ -236,10 +236,20 @@ volva:
     periodSeconds: 10
 
   # Extra environment variables for the volva container.
+  # PUBLISH_INTERVAL_S: republish an unchanged prediction this often.
+  # PREDICTION_TTL_S: seconds a prediction stays current; readers see it as
+  #   stale after that. Must be longer than PUBLISH_INTERVAL_S.
+  # VOTE_MAX_AGE_S: a receiver's vote stops counting after this many seconds.
+  # MIN_CONFIDENCE: below this class probability a window names no room; 0
+  #   turns the check off.
   env:
     HOST: "0.0.0.0"
     WINDOW_SIZE: "50"
     MODEL_REFRESH_S: "30"
+    PUBLISH_INTERVAL_S: "15"
+    PREDICTION_TTL_S: "60"
+    VOTE_MAX_AGE_S: "30"
+    MIN_CONFIDENCE: "0"
     LOG_LEVEL: "info"
 
 # ── Vertical Pod Autoscaler ─────────────────────────────────────────────────

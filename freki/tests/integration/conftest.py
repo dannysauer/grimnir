@@ -17,7 +17,7 @@ from csi_models import CLIENT_HEADER, create_session_factory
 from csi_models.migrate import run_migrations
 from fastapi import FastAPI
 from freki.client_guard import ClientHeaderMiddleware
-from freki.routers import models, training_daemons, training_jobs
+from freki.routers import models, predictions, training_daemons, training_jobs
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -58,7 +58,7 @@ async def engine(migrated_database_url: str) -> AsyncIterator[AsyncEngine]:
 async def client(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[httpx.AsyncClient]:
-    """An HTTP client for the ML routers, backed by the test database.
+    """An HTTP client for the ML and prediction routers, backed by the test database.
 
     Only the session factory is swapped, and it comes from the same builder
     production uses, so the routes run with production session settings.
@@ -69,6 +69,7 @@ async def client(
     app = FastAPI()
     app.add_middleware(ClientHeaderMiddleware)
     app.include_router(models.router, prefix="/api/models")
+    app.include_router(predictions.router, prefix="/api/predictions")
     app.include_router(training_daemons.router, prefix="/api/training-daemons")
     app.include_router(training_jobs.router, prefix="/api/training-jobs")
 

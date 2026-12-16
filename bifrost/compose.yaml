@@ -106,6 +106,10 @@ services:
       PORT:            "8002"
       WINDOW_SIZE:     "50"
       MODEL_REFRESH_S: "30"
+      PUBLISH_INTERVAL_S: "15"
+      PREDICTION_TTL_S:   "60"
+      VOTE_MAX_AGE_S:     "30"
+      MIN_CONFIDENCE:     "0"
       LOG_LEVEL:       "info"
     networks:
       - grimnir-internal
