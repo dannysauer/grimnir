@@ -9,8 +9,9 @@
 <title>CSI Monitor</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow:wght@300;400;500;600&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+<!-- Served by Freki from hlidskjalf/vendor/, so the page works without a CDN. -->
+<script src="vendor/chart.umd.min.js"></script>
+<script src="vendor/chartjs-adapter-date-fns.bundle.min.js"></script>
 <style>
   /* ── Reset & base ───────────────────────────────────────────────────────── */
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -764,7 +765,7 @@
             <div id="live-room-groups"><div class="empty" style="padding:12px 0">loading rooms…</div></div>
             <div class="field">
               <label>OCCUPANTS</label>
-              <input type="number" id="live-occupants" value="1" min="0" max="20">
+              <input type="number" id="live-occupants" value="1" min="0" max="100" step="1">
             </div>
             <div class="field">
               <label>NOTES (optional)</label>
@@ -792,7 +793,7 @@
               <textarea id="live-notes-active" placeholder="add notes before leaving…"></textarea>
             </div>
             <button class="btn leave-btn" id="live-leave-btn" onclick="leaveRoom()">Leave Room</button>
-            <button class="btn secondary" onclick="cancelEntry()">Cancel (discard)</button>
+            <button class="btn secondary" id="live-cancel-btn" onclick="cancelEntry()">Cancel (discard)</button>
           </div>
         </div>
 
@@ -980,6 +981,7 @@
 'use strict';
 
 const API = window.location.origin;
+
 // Freki rejects state-changing requests that don't carry this header, which
 // keeps other web pages in this browser from changing Grimnir.
 const CLIENT_HEADERS = { 'X-Grimnir-Client': 'hlidskjalf' };
@@ -990,6 +992,28 @@ const CLIENT_HEADERS = { 'X-Grimnir-Client': 'hlidskjalf' };
 // decodes entities in attributes before the JS engine sees them, so &#39;
 // becomes ' again and breaks out of the string. Render data-* attributes and
 // attach handlers with addEventListener instead.
+// The text to show for a failed response. FastAPI sends a string detail, or
+// for a validation error a list of {loc, msg}; a proxy may send plain text,
+// an HTML error page, or nothing.
+async function errorText(res) {
+  const fallback = `HTTP ${res.status}`;
+  const body = (await res.text().catch(() => '')).trim();
+  if (body.startsWith('<')) return fallback;
+  let detail;
+  try { detail = JSON.parse(body)?.detail; } catch (_) { detail = body; }
+  if (Array.isArray(detail)) {
+    detail = detail.map(d => {
+      if (typeof d === 'string') return d;
+      const where = Array.isArray(d?.loc) ? d.loc.slice(1).join('.') : '';
+      const what = d?.msg ?? JSON.stringify(d);
+      return where ? `${where}: ${what}` : what;
+    }).join('; ');
+  } else if (detail != null && typeof detail !== 'string') {
+    detail = JSON.stringify(detail);
+  }
+  return detail || fallback;
+}
+
 function escHtml(s) {
   return String(s ?? '')
     .replace(/&/g, '&amp;')
@@ -1246,10 +1270,18 @@ function chartDefaults(yLabel) {
 }
 
 function initCharts() {
-  const rssiCtx = document.getElementById('rssi-chart').getContext('2d');
-  const varCtx  = document.getElementById('var-chart').getContext('2d');
-  rssiChart = new Chart(rssiCtx, chartDefaults('dBm'));
-  varChart  = new Chart(varCtx,  chartDefaults('σ'));
+  // A chart that can't be drawn mustn't stop the rest of the page, labeling
+  // included, from starting. updateCharts() skips missing charts.
+  try {
+    const rssiCtx = document.getElementById('rssi-chart').getContext('2d');
+    const varCtx  = document.getElementById('var-chart').getContext('2d');
+    rssiChart = new Chart(rssiCtx, chartDefaults('dBm'));
+    varChart  = new Chart(varCtx,  chartDefaults('σ'));
+  } catch (e) {
+    console.error('initCharts:', e);
+    rssiChart = null;
+    varChart  = null;
+  }
 }
 
 function updateCharts() {
@@ -1382,6 +1414,7 @@ setInterval(() => {
 let knownRooms    = [];
 let liveRoom      = null;   // selected room name or null
 let liveEnterTime = null;   // Date when user entered, or null
+let liveOccupants = null;   // occupant count fixed when the user entered
 let liveElapsedId = null;   // setInterval handle for elapsed ticker
 let _editingRoom  = null;   // room name being renamed in the manager
 
@@ -1489,17 +1522,116 @@ function selectLiveRoom(name, _el) {
   }
 }
 
+// Freki stores 0 to 100 occupants per label.
+const MAX_OCCUPANTS = 100;
+
+// The occupant count in value, or null when it isn't a whole number Freki
+// accepts. Number() rather than parseInt(), so "1e1" reads as 10, as the
+// number input reports it.
+function parseOccupants(value) {
+  const n = typeof value === 'number' ? value : Number(String(value).trim() || NaN);
+  return Number.isInteger(n) && n >= 0 && n <= MAX_OCCUPANTS ? n : null;
+}
+
 function enterRoom() {
   if (!liveRoom) { toast('Select a room first', 'warn'); return; }
-  liveEnterTime = new Date();
+  const occupants = parseOccupants(document.getElementById('live-occupants').value);
+  if (occupants === null) { toast(`Occupants must be a whole number from 0 to ${MAX_OCCUPANTS}`, 'warn'); return; }
+  liveOccupants = occupants;
+  const idleNotes   = document.getElementById('live-notes-idle');
+  const activeNotes = document.getElementById('live-notes-active');
+  if (idleNotes.value.trim() && !activeNotes.value.trim()) activeNotes.value = idleNotes.value;
+  showLiveActive(new Date());
+  saveLiveSession();
+}
+
+// ── Live session persistence ──────────────────────────────────────────────────
+// The open session is kept in localStorage, so a reload, or a phone
+// discarding the background tab, doesn't lose it. Tabs share the one saved
+// session and follow each other's changes through the storage event.
+const LIVE_SESSION_KEY = 'grimnir.liveSession';
+let liveSessionStored = false;  // whether this tab's session is in storage
+
+function saveLiveSession() {
+  if (!liveRoom || !liveEnterTime) return;
+  try {
+    localStorage.setItem(LIVE_SESSION_KEY, JSON.stringify({
+      room: liveRoom,
+      enter: liveEnterTime.toISOString(),
+      occupants: liveOccupants,
+      notes: document.getElementById('live-notes-active').value,
+    }));
+    liveSessionStored = true;
+  } catch (_) {
+    // Storage is off or full; the session still works until a reload.
+    liveSessionStored = false;
+  }
+}
+
+function clearLiveSession() {
+  liveSessionStored = false;
+  try {
+    localStorage.removeItem(LIVE_SESSION_KEY);
+  } catch (_) {
+    // Storage is off; there is nothing saved to clear.
+  }
+}
+
+// The saved session as {room, enter, occupants, notes}; null when none is
+// saved or it is unreadable; undefined when storage can't be read at all.
+function readLiveSession() {
+  let raw;
+  try { raw = localStorage.getItem(LIVE_SESSION_KEY); } catch (_) { return undefined; }
+  if (raw === null) return null;
+  let saved;
+  try { saved = JSON.parse(raw); } catch (_) { return null; }
+  if (typeof saved?.room !== 'string' || !saved.room) return null;
+  const enter = new Date(saved.enter);
+  const occupants = parseOccupants(saved.occupants);
+  if (Number.isNaN(enter.getTime()) || occupants === null) return null;
+  const notes = typeof saved.notes === 'string' ? saved.notes : '';
+  return { room: saved.room, enter, occupants, notes };
+}
+
+function restoreLiveSession() {
+  const saved = readLiveSession();
+  if (saved === undefined) return;
+  if (saved === null) { clearLiveSession(); return; }
+  applyLiveSession(saved);
+  liveSessionStored = true;
+  toast(`Resumed ${displayRoomName(liveRoom)}`, 'ok');
+}
+
+function applyLiveSession(saved) {
+  liveRoom      = saved.room;
+  liveOccupants = saved.occupants;
+  document.getElementById('live-notes-active').value = saved.notes;
+  showLiveActive(saved.enter);
+}
+
+// Another tab started, saved, or dropped the session.
+window.addEventListener('storage', e => {
+  if (e.key !== LIVE_SESSION_KEY && e.key !== null) return;
+  if (document.getElementById('live-leave-btn').disabled) return;  // saving here
+  const saved = readLiveSession();
+  if (saved) {
+    applyLiveSession(saved);
+    liveSessionStored = true;
+  } else if (liveEnterTime) {
+    resetLiveState();
+    toast('The session was saved or discarded in another tab', 'ok');
+  }
+});
+
+function showLiveActive(enterTime) {
+  liveEnterTime = enterTime;
 
   document.getElementById('live-idle').style.display   = 'none';
   document.getElementById('live-active').style.display = 'block';
   document.getElementById('live-active-room').textContent = displayRoomName(liveRoom);
   document.getElementById('live-since-time').textContent  =
     liveEnterTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  document.getElementById('live-active-occ').textContent  =
-    `${document.getElementById('live-occupants').value} occ`;
+  document.getElementById('live-active-occ').textContent  = `${liveOccupants} occ`;
 
   if (liveElapsedId) clearInterval(liveElapsedId);
   liveElapsedId = setInterval(updateElapsed, 1000);
@@ -1516,12 +1648,40 @@ function updateElapsed() {
 }
 
 const MAX_LABEL_MS = 24 * 60 * 60 * 1000;
+// A session this long was probably left open by mistake, so leaving asks
+// before saving it.
+const LONG_SESSION_MS = 12 * 60 * 60 * 1000;
 
 async function leaveRoom() {
   if (!liveRoom || !liveEnterTime) return;
-  const leaveBtn = document.getElementById('live-leave-btn');
+  const leaveBtn  = document.getElementById('live-leave-btn');
+  const cancelBtn = document.getElementById('live-cancel-btn');
   if (leaveBtn?.disabled) return;
-  const occupants  = parseInt(document.getElementById('live-occupants').value, 10) || 1;
+
+  // Another tab may have saved this session already.
+  const saved = liveSessionStored ? readLiveSession() : undefined;
+  if (saved !== undefined &&
+      (!saved || saved.room !== liveRoom || saved.enter.getTime() !== liveEnterTime.getTime())) {
+    if (saved) applyLiveSession(saved); else resetLiveState();
+    toast('The session changed in another tab; check it and try again', 'warn');
+    return;
+  }
+
+  const leaveTime = new Date();
+  const duration = leaveTime - liveEnterTime;
+  if (duration <= 0) {
+    toast('The session starts in the future; check this device\'s clock', 'warn');
+    return;
+  }
+  if (duration > LONG_SESSION_MS) {
+    const hours = (duration / 3_600_000).toFixed(1);
+    const keep = confirm(`Save ${hours} hours in ${displayRoomName(liveRoom)}? ` +
+                         'Cancel keeps the session open, so you can discard it instead.');
+    if (!keep) return;
+  }
+
+  const room       = liveRoom;
+  const occupants  = liveOccupants;
   const notes      = document.getElementById('live-notes-active').value.trim() || null;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 30000);
@@ -1531,17 +1691,17 @@ async function leaveRoom() {
       leaveBtn.disabled = true;
       leaveBtn.textContent = 'Saving…';
     }
+    if (cancelBtn) cancelBtn.disabled = true;
     // Freki refuses a label longer than 24 hours, so a longer session is
     // saved as consecutive labels. After a failure, the saved part is
     // dropped from the session, so retrying doesn't save it twice.
-    const leaveTime = new Date();
     while (liveEnterTime < leaveTime) {
       const chunkEnd = new Date(Math.min(leaveTime, liveEnterTime.getTime() + MAX_LABEL_MS));
       const res = await fetch(`${API}/api/labels`, {
         method: 'POST',
         headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          room: liveRoom,
+          room,
           time_start: liveEnterTime.toISOString(),
           time_end: chunkEnd.toISOString(),
           occupants,
@@ -1550,15 +1710,13 @@ async function leaveRoom() {
         signal: controller.signal,
       });
       if (!res.ok) {
-        const body = await res.text();
-        let detail;
-        try { detail = JSON.parse(body).detail; } catch (_) { detail = body || `HTTP ${res.status}`; }
-        toast(detail ?? `HTTP ${res.status}`, 'warn');
+        toast(await errorText(res), 'warn');
         return;
       }
       liveEnterTime = chunkEnd;
+      saveLiveSession();
     }
-    toast(`${displayRoomName(liveRoom)} logged`, 'ok');
+    toast(`${displayRoomName(room)} logged`, 'ok');
     resetLiveState();
     loadLabels();
   } catch (e) {
@@ -1566,6 +1724,7 @@ async function leaveRoom() {
     toast(e.name === 'AbortError' ? 'Timed out saving label' : (e.message ?? 'Network error'), 'warn');
   } finally {
     clearTimeout(timeoutId);
+    if (cancelBtn) cancelBtn.disabled = false;
     if (leaveBtn && liveRoom && liveEnterTime) {
       leaveBtn.disabled = false;
       leaveBtn.textContent = 'Leave Room';
@@ -1574,14 +1733,17 @@ async function leaveRoom() {
 }
 
 function cancelEntry() {
+  if (document.getElementById('live-leave-btn').disabled) return;  // saving
   resetLiveState();
   toast('Discarded', 'ok');
 }
 
 function resetLiveState() {
+  clearLiveSession();
   if (liveElapsedId) { clearInterval(liveElapsedId); liveElapsedId = null; }
   liveRoom      = null;
   liveEnterTime = null;
+  liveOccupants = null;
   const idle   = document.getElementById('live-idle');
   const active = document.getElementById('live-active');
   if (idle)   idle.style.display   = '';
@@ -1590,7 +1752,9 @@ function resetLiveState() {
   const occ         = document.getElementById('live-occupants');
   const enterBtn    = document.getElementById('live-enter-btn');
   const leaveBtn    = document.getElementById('live-leave-btn');
+  const notesIdle   = document.getElementById('live-notes-idle');
   if (notesActive) notesActive.value = '';
+  if (notesIdle)   notesIdle.value   = '';
   if (occ)         occ.value        = '1';
   if (enterBtn)    { enterBtn.disabled = true; enterBtn.textContent = 'Select a room above ↑'; }
   if (leaveBtn)    { leaveBtn.disabled = false; leaveBtn.textContent = 'Leave Room'; }
@@ -1644,10 +1808,7 @@ async function submitLabel() {
       body: JSON.stringify({ room, time_start, time_end, occupants, notes }),
     });
     if (!res.ok) {
-      const body = await res.text();
-      let detail;
-      try { detail = JSON.parse(body).detail; } catch (_) { detail = body || `HTTP ${res.status}`; }
-      toast(detail ?? `HTTP ${res.status}`, 'warn');
+      toast(await errorText(res), 'warn');
       return;
     }
     toast(`"${displayRoomName(room)}" saved`, 'ok');
@@ -1691,8 +1852,10 @@ function renderLabels(labels) {
 async function deleteLabel(id) {
   try {
     const res = await fetch(`${API}/api/labels/${id}`, { method: 'DELETE', headers: CLIENT_HEADERS });
-    if (res.ok) { toast('Label deleted', 'ok'); loadLabels(); }
-  } catch (_) {}
+    if (!res.ok) { toast(await errorText(res), 'warn'); return; }
+    toast('Label deleted', 'ok');
+    loadLabels();
+  } catch (_) { toast('Network error', 'warn'); }
 }
 
 // ── Room manager modal ────────────────────────────────────────────────────────
@@ -1807,7 +1970,7 @@ async function saveRoomName(oldName) {
       headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: newName }),
     });
-    if (!res.ok) { toast((await res.json()).detail ?? 'Error', 'warn'); return; }
+    if (!res.ok) { toast(await errorText(res), 'warn'); return; }
     toast(`Renamed to "${newName}"`, 'ok');
     _editingRoom = null;
     await loadRoomManager();
@@ -1823,7 +1986,7 @@ async function updateRoomFloor(name, floor) {
       headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
       body: JSON.stringify({ floor: f }),
     });
-    if (!res.ok) { toast((await res.json()).detail ?? 'Error', 'warn'); return; }
+    if (!res.ok) { toast(await errorText(res), 'warn'); return; }
     await loadRoomManager();
   } catch (_) { toast('Network error', 'warn'); }
 }
@@ -1838,7 +2001,7 @@ async function addRoom() {
       headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, floor }),
     });
-    if (!res.ok) { toast((await res.json()).detail ?? 'Error', 'warn'); return; }
+    if (!res.ok) { toast(await errorText(res), 'warn'); return; }
     toast(`"${name}" added`, 'ok');
     document.getElementById('new-room-name').value = '';
     await loadRoomManager();
@@ -1848,8 +2011,7 @@ async function addRoom() {
 async function deleteRoom(name) {
   try {
     const res = await fetch(`${API}/api/rooms/${encodeURIComponent(name)}`, { method: 'DELETE', headers: CLIENT_HEADERS });
-    if (res.status === 409) { toast((await res.json()).detail ?? 'Room in use', 'warn'); return; }
-    if (!res.ok)            { toast('Error deleting room', 'warn'); return; }
+    if (!res.ok) { toast(await errorText(res), 'warn'); return; }
     toast(`"${name}" deleted`, 'ok');
     await loadRoomManager();
   } catch (_) { toast('Network error', 'warn'); }
@@ -2112,6 +2274,8 @@ document.querySelector('[data-page="page-models"]').addEventListener('click', ()
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 initCharts();
+restoreLiveSession();
+document.getElementById('live-notes-active').addEventListener('input', saveLiveSession);
 loadAllReceivers();
 connectStream();
 loadRooms();
