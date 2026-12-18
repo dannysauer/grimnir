@@ -73,3 +73,10 @@ upload path open in the meantime.
 Issue #29 is about pickle deserialization itself. A model format that can't
 execute code would remove the risk at its source, but nothing in the record
 shows it was evaluated.
+
+## Corrections
+
+- 2026-12-18: a model upload for a training job now also needs
+  `X-Grimnir-ML-Control-Secret` and the job's claim. See
+  [Complete a training job with its model upload](2026-12-18-complete-jobs-with-the-model-upload.md).
+  The decision is unchanged.
