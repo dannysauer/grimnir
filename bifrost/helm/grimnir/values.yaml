@@ -238,7 +238,8 @@ volva:
   # Extra environment variables for the volva container.
   # PUBLISH_INTERVAL_S: republish an unchanged prediction this often.
   # PREDICTION_TTL_S: seconds a prediction stays current; readers see it as
-  #   stale after that. Must be longer than PUBLISH_INTERVAL_S.
+  #   stale after that. Must be at least twice PUBLISH_INTERVAL_S, and at
+  #   most 3600.
   # VOTE_MAX_AGE_S: a receiver's vote stops counting after this many seconds.
   # MIN_CONFIDENCE: below this class probability a window names no room; 0
   #   turns the check off.

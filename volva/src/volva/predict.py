@@ -242,7 +242,9 @@ async def publish_loop(
                 last_warned_at = float("-inf")
 
         try:
-            await asyncio.wait_for(stop.wait(), timeout=PUBLISH_TICK_S)
+            # A short interval needs a shorter tick, or the gap between two
+            # publishes could outlast the TTL while Völva is healthy.
+            await asyncio.wait_for(stop.wait(), timeout=min(PUBLISH_TICK_S, publish_interval_s / 2))
             return
         except TimeoutError:
             continue

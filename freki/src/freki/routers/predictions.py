@@ -38,6 +38,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from ..db import SessionDep
+from .rooms import MAX_ROOM_NAME_LENGTH
 
 router = APIRouter()
 
@@ -58,7 +59,7 @@ PredictionState = Literal["occupied", "empty", "unknown"]
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
 
 
-RoomName = Annotated[str, StringConstraints(min_length=1, max_length=64)]
+RoomName = Annotated[str, StringConstraints(min_length=1, max_length=MAX_ROOM_NAME_LENGTH)]
 
 
 class RoomPrediction(BaseModel):

@@ -405,6 +405,32 @@ async def test_publish_loop_republishes_an_unchanged_prediction(
     assert puts[0]["rooms"] == puts[1]["rooms"]
 
 
+# Verifies GRM-026: an interval shorter than the tick still republishes on
+# time, so a short TTL doesn't lapse while Völva is healthy.
+async def test_a_short_interval_is_not_held_back_by_the_tick(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(predict, "PUBLISH_TICK_S", 30.0)
+    holder, live = _holder_and_live("kitchen")
+    stop = asyncio.Event()
+    freki = _RecordingFreki(stop, 2)
+
+    await asyncio.wait_for(
+        predict.publish_loop(
+            freki,  # type: ignore[arg-type]
+            holder,
+            live,
+            stop,
+            publish_interval_s=0.05,
+            ttl_s=60,
+            vote_max_age_s=3600,
+        ),
+        timeout=5,
+    )
+
+    assert len(freki.puts) == 2
+
+
 async def test_publish_loop_publishes_a_change_before_the_interval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
