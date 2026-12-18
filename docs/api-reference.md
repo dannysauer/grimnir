@@ -81,7 +81,7 @@ address in the URL. See
 | Method | Path | Query or body | Description |
 |--------|------|---------------|-------------|
 | GET | `/api/stream` | None | Server-Sent Events snapshot of active receivers and recent RSSI stats once per second. |
-| GET | `/api/csi-stream` | None | Server-Sent Events tail of raw CSI rows. Starts at the current tail and emits new rows. Used by Volva. |
+| GET | `/api/csi-stream` | None | Server-Sent Events tail of raw CSI rows, oldest first. Starts at the current tail and emits new rows. Each poll sends at most `CSI_STREAM_MAX_BATCH` rows, the newest; when more arrived since the last poll, the older ones are skipped, and Freki logs `csi_stream.rows_skipped` at most once a minute. Used by Völva. |
 | GET | `/api/history/receivers` | None | Lists receivers with heartbeat data. |
 | GET | `/api/history/variance` | `receiver_id` required, `minutes` optional, 1 to 1440, default 60 | Returns per-minute RSSI variance. Falls back to raw samples if the continuous aggregate is still sparse. |
 | GET | `/api/history/snapshot` | `receiver_id` required, `limit` optional, 1 to 50, default 1 | Returns recent raw CSI samples for heatmap rendering. |
@@ -194,7 +194,7 @@ debugging API or stream behavior:
 | Freki | `ORPHAN_CHECK_INTERVAL_S` | `60` | Poll interval for the training-job orphan reaper. |
 | Freki | `ORPHAN_TIMEOUT_S` | `300` | Running-job heartbeat age before the reaper marks it failed. |
 | Freki | `CSI_STREAM_INTERVAL_MS` | `200` | Poll interval for `/api/csi-stream`; values below 50 ms are clamped to 50 ms. |
-| Freki | `CSI_STREAM_MAX_BATCH` | `200` | Maximum CSI rows emitted per stream poll before older backlog is skipped. |
+| Freki | `CSI_STREAM_MAX_BATCH` | `200` | Most CSI rows a stream poll sends; values below 1 are raised to 1. When more arrived since the last poll, the oldest are skipped, so a stream never reads more than one batch behind the database. The default with a 200 ms interval passes 1000 rows a second. |
 | Geri | `ACK_INTERVAL_S` | `5` | Minimum seconds between UDP ACKs sent to the same Muninn sender address. |
 | Volva | `WINDOW_SIZE` | `50` | CSI rows per receiver window used for live inference. |
 | Volva | `MODEL_REFRESH_S` | `30` | Active-model refresh interval. |
