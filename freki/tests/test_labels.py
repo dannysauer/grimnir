@@ -79,7 +79,7 @@ async def test_create_label_commits_label_before_scheduling_backfill() -> None:
 
 
 @pytest.mark.asyncio
-async def test_sync_training_samples_succeeds_when_permission_is_denied() -> None:
+async def test_resync_training_samples_succeeds_when_permission_is_denied() -> None:
     session = FakeSession(
         execute_results=[
             FakeExecuteResult(),
@@ -92,7 +92,7 @@ async def test_sync_training_samples_succeeds_when_permission_is_denied() -> Non
         ]
     )
 
-    await labels._sync_training_samples_best_effort(
+    await labels._resync_training_samples_best_effort(
         session,
         datetime(2026, 4, 19, 19, 16, 3, 348000, tzinfo=UTC),
         datetime(2026, 4, 19, 19, 16, 13, 311000, tzinfo=UTC),
@@ -116,14 +116,12 @@ async def test_csi_backfill_is_bounded_best_effort() -> None:
         ]
     )
 
-    backfilled = await labels._backfill_csi_samples_best_effort(
+    await labels._relabel_csi_samples_best_effort(
         session,
         datetime(2026, 4, 19, 19, 16, 3, 348000, tzinfo=UTC),
         datetime(2026, 4, 19, 19, 16, 13, 311000, tzinfo=UTC),
-        "kitchen",
     )
 
-    assert backfilled is False
     assert session.commits == 0
     assert session.rollbacks == 1
 
@@ -135,19 +133,16 @@ async def test_delete_label_commits_cleanup_then_resyncs() -> None:
     label = _label(7, start, end, "kitchen")
     session = FakeSession(
         execute_results=[
-            FakeExecuteResult(scalar_value=label),  # label lookup
+            FakeExecuteResult(),  # lock_timeout for the lock wait
+            FakeExecuteResult(),  # label-change lock
             FakeExecuteResult(),  # SET LOCAL lock_timeout
             FakeExecuteResult(),  # SET LOCAL statement_timeout
-            FakeExecuteResult(),  # clear window UPDATE
-            FakeExecuteResult(scalars_values=[]),  # overlap query
-            # resync (post-commit): SET LOCAL x2, DELETE, then insert helper
-            # re-sets timeouts (x2) and runs INSERT
-            FakeExecuteResult(),
-            FakeExecuteResult(),
-            FakeExecuteResult(),  # DELETE FROM training_samples
-            FakeExecuteResult(),
-            FakeExecuteResult(),
-            FakeExecuteResult(),  # INSERT INTO training_samples
+            FakeExecuteResult(),  # lift the decompression limit
+            FakeExecuteResult(scalar_value=label),  # label lookup
+            FakeExecuteResult(),  # relabel csi_samples
+            # resync (post-commit): lock wait, lock, SET LOCAL x2, limit, copy,
+            # relabel, delete
+            *[FakeExecuteResult() for _ in range(8)],
         ]
     )
 
@@ -163,9 +158,12 @@ async def test_delete_label_returns_503_on_lock_timeout() -> None:
     end = datetime(2026, 4, 19, 20, 0, tzinfo=UTC)
     session = FakeSession(
         execute_results=[
-            FakeExecuteResult(scalar_value=_label(7, start, end, "kitchen")),
+            FakeExecuteResult(),  # lock_timeout for the lock wait
+            FakeExecuteResult(),  # label-change lock
             FakeExecuteResult(),  # SET LOCAL lock_timeout
             FakeExecuteResult(),  # SET LOCAL statement_timeout
+            FakeExecuteResult(),  # lift the decompression limit
+            FakeExecuteResult(scalar_value=_label(7, start, end, "kitchen")),
             ProgrammingError(
                 "UPDATE csi_samples ...",
                 {},

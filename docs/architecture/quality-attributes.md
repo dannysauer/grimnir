@@ -43,6 +43,7 @@ what to measure.
 | GRM-011 | A service MUST refuse to start when an applied migration's recorded checksum differs from the bundled file. | `mimir/tests/test_migrate.py` |
 | GRM-012 | Labeled CSI in `training_samples` MUST NOT be removed by a retention policy. | unverified |
 | GRM-013 | A room rename MUST update `labels`, `csi_samples`, and `training_samples` in one transaction, or change none of them. | unverified |
+| GRM-046 | Creating, deleting, or changing the room of a label MUST NOT delete a `training_samples` row that a label still covers. When the relabel completes, every sample in the label's range MUST carry the room of the covering label with the latest `time_start`, then the latest `created_at`, then the highest `id`. | `freki/tests/integration/test_labels_db.py` |
 | GRM-014 | Freki MUST allow at most one active model. | `freki/tests/integration/test_models_db.py` |
 
 ## Training and inference

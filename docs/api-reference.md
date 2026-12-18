@@ -95,14 +95,12 @@ SSE endpoints use `text/event-stream`, disable proxy buffering with
 |--------|------|---------------|-------------|
 | GET | `/api/rooms` | None | Lists rooms ordered by floor and name. |
 | POST | `/api/rooms` | JSON `{"name": string, "floor": integer}` | Creates a room. Returns `409` when the room already exists. |
-| PATCH | `/api/rooms/{room_name}` | JSON with optional `name` and `floor` | Updates room metadata. A name change atomically cascades to labels and rewrites the stored label on `csi_samples` and `training_samples`, so historical and training data follow the room. The label rewrite runs under bounded lock and statement timeouts; if it can't finish, the rename rolls back and returns `503` so it can be retried. |
+| PATCH | `/api/rooms/{room_name}` | JSON with optional `name` and `floor` | Updates room metadata. A name change atomically cascades to labels and rewrites the stored label on `csi_samples` and `training_samples`, so historical and training data follow the room. The rename takes the label-change lock first, and the label rewrite runs under bounded lock and statement timeouts; if another label or room change holds the lock, or the rewrite can't finish, the rename rolls back and returns `503` so it can be retried. |
 | DELETE | `/api/rooms/{room_name}` | None | Deletes a room. Returns `409` when labels still reference it. |
 | GET | `/api/labels` | `minutes` optional, default 120 | Lists labels whose end time is within the requested window. |
-| POST | `/api/labels` | JSON `time_start`, `time_end`, `room`, `occupants`, optional `notes` | Creates a label and schedules best-effort backfill into CSI samples and training samples. |
-| DELETE | `/api/labels/{label_id}` | None | Deletes a label and clears its backfill window, reapplying overlapping labels, in one bounded transaction. Returns `503` if the CSI cleanup can't finish in time so it can be retried. |
-
-Label creation requires `time_end` to be after `time_start`; unknown rooms
-return `422`.
+| POST | `/api/labels` | JSON `time_start` and `time_end` with a time zone, `time_end` after `time_start` and at most 24 hours later, `room`, `occupants` an integer from 0 to 100 (default 1), optional `notes` up to 1000 characters | Creates a label and relabels its range in CSI samples and training samples in the background, best effort. Returns `422` for an unknown room. |
+| PATCH | `/api/labels/{label_id}` | JSON with any of `room`, `occupants`, and `notes`; `notes` may be `null`, `room` and `occupants` may not, and the POST bounds apply | Changes a label without deleting any sample row. A room change relabels the range's CSI samples in the same transaction, then relabels its training samples in place, best effort. The time range can't change, and an unknown field returns `422`. Returns `404` for an unknown label, `422` for an unknown room, and `503` if another label change holds the label lock or the relabel can't finish in time. |
+| DELETE | `/api/labels/{label_id}` | None | Deletes a label and relabels its range's CSI samples from the labels that remain, in one bounded transaction. Training samples are then relabeled in place, best effort, and only rows no label covers are deleted. Returns `404` for an unknown label, and `503`, which can be retried, if another label change holds the label lock or the CSI relabel can't finish in time. |
 
 ## Training Data, Daemons, and Jobs
 
