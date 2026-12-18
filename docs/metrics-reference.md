@@ -39,7 +39,7 @@ by default. Enable them with `prometheus.serviceMonitor.enabled` and
 | --- | --- | --- | --- |
 | `nornir_jobs_claimed_total` | counter | none | Training jobs claimed. |
 | `nornir_jobs_completed_total` | counter | none | Training jobs finished successfully. |
-| `nornir_jobs_failed_total` | counter | `stage` (`train`, `upload`, `report`) | Training jobs that failed, by stage. A failure while fetching data counts as `train`. |
+| `nornir_jobs_failed_total` | counter | `stage` (`train`, `upload`, `report`, `claim_lost`) | Training jobs that failed, by stage. A failure while fetching data counts as `train`. `claim_lost` counts jobs whose result was discarded because a job heartbeat got `409`: the job was cancelled, or Freki's reaper had failed it and queued a copy. |
 | `nornir_training_duration_seconds` | histogram | none | Time spent fitting a model. |
 | `nornir_rows_fetched_per_job` | histogram | none | Training rows fetched per job. |
 | `nornir_queue_depth` | gauge | none | Queued jobs seen on the last poll. |
