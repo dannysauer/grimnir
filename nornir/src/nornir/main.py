@@ -5,8 +5,8 @@ Startup sequence:
   1. Configure structlog (JSON).
   2. Start Prometheus HTTP server on ``METRICS_PORT``.
   3. Register with Freki via ``/api/training-daemons/heartbeat``.
-  4. Enter the claim-loop: poll queued jobs, race to claim, train, upload,
-     report complete/fail. Heartbeat the daemon row every
+  4. Enter the claim-loop: poll queued jobs, race to claim, train, then
+     upload, which completes the job, or report a failure. Heartbeat the daemon row every
      ``DAEMON_HEARTBEAT_S`` seconds and the job row every
      ``JOB_HEARTBEAT_S`` seconds while a job is running.
 
@@ -161,8 +161,34 @@ async def _register_until_ready(client: FrekiClient, stop: asyncio.Event) -> int
     return None
 
 
+async def _report_upload_failure(
+    client: FrekiClient, job_id: int, daemon_id: int, claim_token: str, exc: FrekiError
+) -> None:
+    """Fail a job whose upload failed, unless the job is no longer ours."""
+    try:
+        await client.fail_job(job_id, daemon_id, claim_token, f"model upload error: {exc}")
+    except FrekiError as report_exc:
+        if report_exc.status == 409 and exc.status is None:
+            # The upload got no response, and the job isn't running any more:
+            # Freki may have stored the model and completed the job before the
+            # response was lost, or the job was cancelled or reaped meanwhile.
+            log.warning("job.upload_unconfirmed", job_id=job_id, error=str(exc))
+            return
+        if report_exc.status == 409:
+            jobs_failed.labels(stage="claim_lost").inc()
+            log.warning("job.result_discarded", job_id=job_id, error=str(exc))
+            return
+        log.error("job.upload_failed", job_id=job_id, error=str(exc))
+        jobs_failed.labels(stage="upload").inc()
+        jobs_failed.labels(stage="report").inc()
+        log.error("job.fail_report_failed", job_id=job_id, error=str(report_exc))
+        return
+    log.error("job.upload_failed", job_id=job_id, error=str(exc))
+    jobs_failed.labels(stage="upload").inc()
+
+
 async def _execute_job(client: FrekiClient, job: dict, daemon_id: int) -> None:
-    """Run one claimed job to completion: train, upload, report."""
+    """Run one claimed job to completion: train, then upload, which completes it."""
     job_id = job["id"]
     claim_token = job["claim_token"]
     lost = asyncio.Event()
@@ -207,36 +233,24 @@ async def _execute_job(client: FrekiClient, job: dict, daemon_id: int) -> None:
             return
 
         try:
+            # The upload completes the job in the same Freki transaction.
             uploaded = await client.upload_model(
                 name=f"job-{job_id}-{DAEMON_NAME}",
                 model_bytes=model_bytes,
                 metrics=metrics,
                 feature_config=feature_config,
                 training_job_id=job_id,
+                daemon_id=daemon_id,
+                claim_token=claim_token,
             )
         except FrekiError as exc:
-            log.error("job.upload_failed", job_id=job_id, error=str(exc))
-            jobs_failed.labels(stage="upload").inc()
-            try:
-                await client.fail_job(
-                    job_id,
-                    daemon_id,
-                    claim_token,
-                    f"model upload error: {exc}",
-                )
-            except FrekiError as report_exc:
-                jobs_failed.labels(stage="report").inc()
-                log.error("job.fail_report_failed", job_id=job_id, error=str(report_exc))
-            return
-
-        try:
-            await client.complete_job(job_id, daemon_id, claim_token)
-        except FrekiError as exc:
-            # Model landed but we couldn't mark complete — log loudly and
-            # let the orphan reaper re-queue. Not incrementing completed
-            # keeps the counter honest.
-            jobs_failed.labels(stage="report").inc()
-            log.error("job.complete_report_failed", job_id=job_id, error=str(exc))
+            if exc.status == 409:
+                # Cancelled or reaped since the last heartbeat; Freki kept
+                # no model, and the job isn't ours to fail.
+                jobs_failed.labels(stage="claim_lost").inc()
+                log.warning("job.result_discarded", job_id=job_id, error=str(exc))
+                return
+            await _report_upload_failure(client, job_id, daemon_id, claim_token, exc)
             return
 
         jobs_completed.inc()

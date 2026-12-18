@@ -154,3 +154,54 @@ async def test_a_body_that_is_not_json_raises_freki_error() -> None:
     async with _client(_failing_then([page], calls)) as client:
         with pytest.raises(FrekiError, match="invalid JSON"):
             await client.list_queued_jobs()
+
+
+# A job's model is sent with its claim and the control secret (#106).
+async def test_a_job_upload_sends_the_claim_and_both_secrets() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(201, json={"id": 3})
+
+    client = FrekiClient(
+        base_url="http://freki.test",
+        ml_control_shared_secret="control",  # pragma: allowlist secret
+        model_upload_shared_secret="upload",  # pragma: allowlist secret
+        retry_delays_s=(0, 0, 0),
+        transport=httpx.MockTransport(handler),
+    )
+    async with client:
+        await client.upload_model(
+            name="m",
+            model_bytes=b"x",
+            metrics={},
+            feature_config={"version": 1},
+            training_job_id=5,
+            daemon_id=7,
+            claim_token="t" * 16,
+        )
+
+    (request,) = seen
+    body = request.content.decode("latin-1")
+    for field, value in (("training_job_id", "5"), ("daemon_id", "7"), ("claim_token", "t" * 16)):
+        assert f'name="{field}"\r\n\r\n{value}\r\n' in body
+    assert request.headers["X-Grimnir-ML-Control-Secret"] == "control"  # pragma: allowlist secret
+    assert request.headers["X-Grimnir-Model-Upload-Secret"] == "upload"  # pragma: allowlist secret
+
+
+async def test_a_manual_upload_sends_no_claim() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(201, json={"id": 3})
+
+    async with _client(handler) as client:
+        await client.upload_model(
+            name="m", model_bytes=b"x", metrics={}, feature_config={}, training_job_id=None
+        )
+
+    body = seen[0].content.decode("latin-1")
+    assert "daemon_id" not in body and "claim_token" not in body
+    assert "X-Grimnir-ML-Control-Secret" not in seen[0].headers

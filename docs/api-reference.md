@@ -110,8 +110,9 @@ Nornir uses these endpoints to register itself, claim jobs, fetch data, and
 report status.
 
 When `ML_CONTROL_SHARED_SECRET` is configured, machine-control writes require
-the `X-Grimnir-ML-Control-Secret` header. This applies to daemon heartbeat and
-training job claim, heartbeat, complete, and fail calls.
+the `X-Grimnir-ML-Control-Secret` header. This applies to daemon heartbeat,
+training job claim, heartbeat, complete, and fail calls, and a model upload
+for a training job.
 
 | Method | Path | Query or body | Description |
 |--------|------|---------------|-------------|
@@ -122,7 +123,7 @@ training job claim, heartbeat, complete, and fail calls.
 | POST | `/api/training-jobs` | JSON object with a `spec` object | Enqueues a job. Validates time order and room names. |
 | POST | `/api/training-jobs/{job_id}/claim` | JSON `{"daemon_id": integer}` | Claims a queued job with a race-free conditional update. Requires ML control secret when configured. |
 | POST | `/api/training-jobs/{job_id}/heartbeat` | JSON `daemon_id`, `claim_token` | Updates heartbeat for the owning daemon and claim token. |
-| POST | `/api/training-jobs/{job_id}/complete` | JSON `daemon_id`, `claim_token` | Marks the owned running job complete and clears the claim token. |
+| POST | `/api/training-jobs/{job_id}/complete` | JSON `daemon_id`, `claim_token` | Marks the owned running job complete and clears the claim token, without a model. Nornir completes a job by uploading its model instead. |
 | POST | `/api/training-jobs/{job_id}/fail` | JSON `daemon_id`, `claim_token`, `error` | Marks the owned running job failed and clears the claim token. |
 | POST | `/api/training-jobs/{job_id}/cancel` | None | Cancels a queued or running job. |
 
@@ -140,7 +141,7 @@ the same environment variable is configured for the daemon.
 | GET | `/api/models` | Optional `limit`, default 50, max 500 | Lists model metadata without loading model bytes. |
 | GET | `/api/models/active` | None | Returns active model metadata or `404` when no model is active. |
 | GET | `/api/models/{model_id}/data` | None | Downloads the raw serialized model bytes as `application/octet-stream`. |
-| POST | `/api/models` | `multipart/form-data`: `name`, `metrics` JSON string, `feature_config` JSON string, optional `training_job_id`, `model_data` file | Uploads a trained model. Validates JSON and feature config. |
+| POST | `/api/models` | `multipart/form-data`: `name`, `metrics` JSON string, `feature_config` JSON string, optional `training_job_id` with its `daemon_id` and `claim_token` (16 to 255 characters), `model_data` file | Uploads a trained model. Validates JSON and feature config. With `training_job_id`, it also completes the job in the same transaction, and needs the ML control secret when configured. Returns `409` and stores nothing when the job isn't running under that daemon and claim token, and `422` when `daemon_id` or `claim_token` is missing, or sent without `training_job_id`. |
 | POST | `/api/models/{model_id}/activate` | None | Atomically marks one model active and clears the previous active model. Returns `503` if another activation holds the lock for more than a few seconds. |
 
 ## Predictions

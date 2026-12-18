@@ -35,10 +35,6 @@ which time range and rooms to train on. The uploaded model does nothing until
 someone activates it in the dashboard, and then Völva picks it up and starts
 publishing predictions.
 
-One part of this flow doesn't work as drawn: a job that was cancelled, or
-failed by the orphan reaper, keeps training and still uploads its model
-([#106](https://github.com/dannysauer/grimnir/issues/106)).
-
 ## Labels
 
 A label is a time range, a room, and an occupant count. Training uses only
@@ -82,19 +78,28 @@ The model is serialized with joblib and uploaded with its metrics and
 running job whose heartbeat goes stale and queues it again
 ([#85](https://github.com/dannysauer/grimnir/issues/85)).
 
-When a job heartbeat gets `409`, the job is no longer Nornir's: it was
-cancelled, or the reaper failed it. Nornir stops heartbeating it and discards
-the model instead of uploading it. It also sends one more heartbeat just
-before uploading, so a cancel near the end of the fit is seen. The fit itself
-runs to the end, because it can't be interrupted, and a cancel during the
-upload isn't seen ([#106](https://github.com/dannysauer/grimnir/issues/106)).
+The upload carries the job's claim, and it's also how the job completes:
+Freki stores the model and marks the job complete in one transaction, and
+only while the job is still running under that claim. A cancelled job, or
+the original run of a job the reaper failed and queued again, gets `409`
+and leaves no model.
+
+When a job heartbeat gets `409`, the job is no longer Nornir's. Nornir stops
+heartbeating it and discards the model instead of uploading it. It also sends
+one more heartbeat just before uploading, so it can skip the upload when a
+cancel arrives near the end of the fit. The fit itself runs to the end,
+because it can't be interrupted. Bounding it is tracked in
+[#136](https://github.com/dannysauer/grimnir/issues/136).
 
 Nornir keeps running when Freki is down or restarting. Reads and heartbeats
 are retried three times over about four seconds when the connection fails or
 Freki answers 502, 503, or 504, but not after a timeout. Listing, claiming,
 and heartbeats that still fail are tried again on the next loop. A failed
-upload fails the job. When completing or failing a job can't reach Freki,
-the job stays running until the reaper fails it and queues a copy.
+upload fails the job, unless Freki answered `409`. When the failure report
+can't reach Freki, the job stays running until the reaper fails it and queues
+a copy. When the upload got no response and the failure report then gets
+`409`, Nornir can't tell whether Freki stored the model before the response
+was lost. It logs `job.upload_unconfirmed` and counts no failure.
 
 ## Inference
 

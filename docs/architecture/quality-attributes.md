@@ -62,8 +62,9 @@ what to measure.
 | ID | Requirement | Verified by |
 | --- | --- | --- |
 | GRM-030 | When `MODEL_UPLOAD_SHARED_SECRET` is set, Freki MUST reject a model upload that lacks the matching `X-Grimnir-Model-Upload-Secret` header. | `freki/tests/test_ml_auth.py` checks the header comparison; no test checks that the route uses it |
-| GRM-031 | When `ML_CONTROL_SHARED_SECRET` is set, Freki MUST reject a daemon heartbeat or a job claim, heartbeat, complete, or fail call that lacks the matching `X-Grimnir-ML-Control-Secret` header. | `freki/tests/test_ml_auth.py` checks the header comparison; no test checks that the routes use it |
+| GRM-031 | When `ML_CONTROL_SHARED_SECRET` is set, Freki MUST reject a daemon heartbeat, a job claim, heartbeat, complete, or fail call, or a model upload for a training job that lacks the matching `X-Grimnir-ML-Control-Secret` header. | `freki/tests/test_ml_auth.py` checks the header comparison; `freki/tests/integration/test_model_upload_db.py` checks a training job's model upload; no test checks the daemon heartbeat or training-job routes |
 | GRM-032 | Freki MUST reject a job heartbeat, complete, or fail call that doesn't carry the claiming daemon's id and claim token. | `freki/tests/integration/test_training_jobs_db.py` |
+| GRM-047 | Freki MUST store a model for a training job only while that job is running under the uploading daemon's id and claim token, and MUST mark the job complete in the same transaction. | `freki/tests/integration/test_model_upload_db.py` |
 | GRM-033 | Nornir and Völva MUST NOT connect to PostgreSQL. | unverified |
 | GRM-034 | The repository MUST NOT contain Wi-Fi credentials, database passwords, or shared secrets. | `detect-secrets` hook in `.pre-commit-config.yaml` |
 | GRM-035 | Freki MUST reject an `/api/` request other than GET, HEAD, or OPTIONS that has no `X-Grimnir-Client` header, or a blank one. | `freki/tests/test_client_guard.py` |

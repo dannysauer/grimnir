@@ -240,14 +240,6 @@ class FrekiClient:
             retry=True,
         )
 
-    async def complete_job(self, job_id: int, daemon_id: int, claim_token: str) -> None:
-        await self._request(
-            "POST",
-            f"/api/training-jobs/{job_id}/complete",
-            json_body={"daemon_id": daemon_id, "claim_token": claim_token},
-            headers=self._ml_control_headers(),
-        )
-
     async def fail_job(self, job_id: int, daemon_id: int, claim_token: str, error: str) -> None:
         await self._request(
             "POST",
@@ -299,25 +291,35 @@ class FrekiClient:
         metrics: dict[str, Any],
         feature_config: dict[str, Any],
         training_job_id: int | None,
+        daemon_id: int | None = None,
+        claim_token: str | None = None,
     ) -> dict[str, Any]:
+        """Upload a model. For a training job, this also completes the job.
+
+        A job's model needs the claim (``daemon_id`` and ``claim_token``).
+        Freki answers ``409`` when the job is no longer running under it.
+        Not retried: a retry after a lost response would find the job
+        already complete.
+        """
         form: dict[str, Any] = {
             "name": name,
             "metrics": json.dumps(metrics),
             "feature_config": json.dumps(feature_config),
         }
+        headers: dict[str, str] = {}
         if training_job_id is not None:
             form["training_job_id"] = str(training_job_id)
-        headers = None
+            form["daemon_id"] = str(daemon_id)
+            form["claim_token"] = str(claim_token)
+            headers.update(self._ml_control_headers() or {})
         if self._model_upload_shared_secret:
-            headers = {
-                MODEL_UPLOAD_SECRET_HEADER: self._model_upload_shared_secret,
-            }
+            headers[MODEL_UPLOAD_SECRET_HEADER] = self._model_upload_shared_secret
         response = await self._request(
             "POST",
             "/api/models",
             data=form,
             files={"model_data": (f"{name}.joblib", model_bytes, "application/octet-stream")},
-            headers=headers,
+            headers=headers or None,
             expected=(201,),
         )
         return self._json(response)

@@ -6,7 +6,9 @@ GET  /api/models/active          return currently-active model metadata, or 404
 GET  /api/models/{id}/data       stream the raw model_data bytes
 POST /api/models                 upload a trained model (multipart/form-data).
                                 When MODEL_UPLOAD_SHARED_SECRET is set,
-                                requires X-Grimnir-Model-Upload-Secret.
+                                requires X-Grimnir-Model-Upload-Secret. An
+                                upload for a training job also completes the
+                                job, under its claim, in one transaction.
 POST /api/models/{id}/activate   make this the only active model
 """
 
@@ -18,7 +20,7 @@ import os
 from datetime import datetime
 from typing import Annotated, Any
 
-from csi_models import TrainedModel
+from csi_models import TrainedModel, TrainingJob
 from csi_models.features import FeatureConfig
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -27,6 +29,7 @@ from sqlalchemy import Select, func, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from ..db import SessionDep
+from ..ml_auth import ML_CONTROL_SECRET_HEADER, require_ml_control_secret
 
 router = APIRouter()
 
@@ -131,8 +134,33 @@ async def upload_model(
     metrics: str = Form(...),
     feature_config: str = Form(...),
     training_job_id: int | None = Form(None),
+    daemon_id: int | None = Form(None),
+    claim_token: str | None = Form(None, min_length=16, max_length=255),
+    ml_control_secret: Annotated[str | None, Header(alias=ML_CONTROL_SECRET_HEADER)] = None,
     model_data: UploadFile = File(...),
 ):
+    """Store a trained model.
+
+    A model for a training job is accepted only from the daemon that holds
+    the job's claim, while the job is running. The job is marked complete in
+    the same transaction, so a cancelled or reaped job never gets a model
+    (#106).
+    """
+    if training_job_id is None:
+        if daemon_id is not None or claim_token is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="daemon_id and claim_token are only for a training job's model",
+            )
+    else:
+        if daemon_id is None or claim_token is None:
+            raise HTTPException(
+                status_code=422,
+                detail="a training job's model needs daemon_id and claim_token",
+            )
+        # Completing a job is a control call, so it needs that secret too.
+        require_ml_control_secret(ml_control_secret)
+
     try:
         metrics_obj = json.loads(metrics)
         feature_config_obj = json.loads(feature_config)
@@ -149,6 +177,24 @@ async def upload_model(
     raw = await model_data.read()
     if not raw:
         raise HTTPException(status_code=422, detail="model_data must not be empty")
+
+    if training_job_id is not None:
+        # The row lock taken here makes a concurrent cancel or reap wait for
+        # this commit, and then find the job no longer running.
+        completed = await session.execute(
+            update(TrainingJob)
+            .where(
+                TrainingJob.id == training_job_id,
+                TrainingJob.status == "running",
+                TrainingJob.daemon_id == daemon_id,
+                TrainingJob.claim_token == claim_token,
+            )
+            .values(status="complete", completed_at=func.now(), claim_token=None)
+            .returning(TrainingJob.id)
+        )
+        if completed.scalar_one_or_none() is None:
+            await session.rollback()
+            raise HTTPException(status_code=409, detail="Job is not running for this daemon")
 
     model = TrainedModel(
         name=name,
