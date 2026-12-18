@@ -55,6 +55,9 @@ what to measure.
 | GRM-023 | Völva MUST refuse a model whose `feature_config.version` differs from its own `FEATURE_VERSION`. | unverified |
 | GRM-024 | Völva MUST keep serving the loaded model when a model refresh fails. | unverified |
 | GRM-025 | Every Freki replica MUST return the same current prediction. | unverified |
+| GRM-026 | A current prediction MUST read as stale once it is older than its `ttl_seconds`, and Völva MUST republish an unchanged prediction before then. | `freki/tests/test_predictions.py`, `freki/tests/integration/test_predictions_db.py`, `volva/tests/test_predict.py`, `volva/tests/test_main_config.py` |
+| GRM-027 | Völva MUST report an empty house as state `empty` with every room at zero, only when every receiver with fresh votes agrees, and MUST NOT report `empty` as a room. | `volva/tests/test_predict.py` |
+| GRM-028 | Völva MUST publish state `unknown`, with no rooms, when it has no active model or no receiver has voted within `VOTE_MAX_AGE_S`. | `volva/tests/test_predict.py` |
 
 ## Security
 

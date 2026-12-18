@@ -1,16 +1,18 @@
 """
 main.py — Völva CSI inference service (FastAPI).
 
-Starts two background tasks in the lifespan:
+Starts these background tasks in the lifespan:
 
   1. ``model_loader.refresh_loop`` — polls Freki ``/api/models/active`` every
      ``MODEL_REFRESH_S`` seconds and hot-swaps the in-memory classifier when
      the active model id changes. Refuses models whose
      ``feature_config.version`` mismatches this build's FEATURE_VERSION.
   2. ``predict.stream_loop`` — subscribes to Freki ``/api/csi-stream``, windows
-     per-receiver CSI, runs the classifier, and publishes the
-     ``{timestamp, model_id, rooms}`` envelope via
-     ``PUT /api/predictions/current``.
+     per-receiver CSI, and runs the classifier on each full window.
+  3. ``predict.publish_loop`` — turns the receivers' votes into an occupied,
+     empty, or unknown state and publishes it via
+     ``PUT /api/predictions/current`` when it changes and every
+     ``PUBLISH_INTERVAL_S`` seconds.
 
 The service itself exposes only ``/health`` and ``/metrics`` — Völva writes to
 Freki rather than serving a public prediction API. Home Assistant polls
@@ -27,6 +29,12 @@ Environment variables:
   PORT              bind port (default 8002)
   WINDOW_SIZE       rows per prediction window (default 50)
   MODEL_REFRESH_S   active-model poll interval (default 30)
+  PUBLISH_INTERVAL_S  republish an unchanged prediction this often (default 15)
+  PREDICTION_TTL_S    seconds a published prediction stays current (default 60);
+                      at least twice PUBLISH_INTERVAL_S, at most 3600
+  VOTE_MAX_AGE_S      a receiver's vote stops counting after this (default 30)
+  MIN_CONFIDENCE      below this class probability a window names no room
+                      (default 0, which turns the check off)
   LOG_LEVEL         debug | info | warning | error (default info)
 """
 
@@ -34,6 +42,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 from contextlib import asynccontextmanager
 
@@ -47,13 +56,39 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 from .metrics import active_model_age_seconds, active_model_id
 from .model_loader import ModelHolder, refresh_loop
-from .predict import stream_loop
+from .predict import LiveState, publish_loop, stream_loop
 
 FREKI_URL = os.environ.get("FREKI_URL", "http://freki:8000")
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8002"))
 WINDOW_SIZE = int(os.environ.get("WINDOW_SIZE", "50"))
 MODEL_REFRESH_S = float(os.environ.get("MODEL_REFRESH_S", "30"))
+PUBLISH_INTERVAL_S = float(os.environ.get("PUBLISH_INTERVAL_S", "15"))
+PREDICTION_TTL_S = int(os.environ.get("PREDICTION_TTL_S", "60"))
+VOTE_MAX_AGE_S = float(os.environ.get("VOTE_MAX_AGE_S", "30"))
+MIN_CONFIDENCE = float(os.environ.get("MIN_CONFIDENCE", "0"))
+
+# Freki refuses a longer TTL; keep in step with freki.routers.predictions.
+MAX_PREDICTION_TTL_S = 3600
+
+for _name, _value in (
+    ("PUBLISH_INTERVAL_S", PUBLISH_INTERVAL_S),
+    ("VOTE_MAX_AGE_S", VOTE_MAX_AGE_S),
+    ("MIN_CONFIDENCE", MIN_CONFIDENCE),
+):
+    if not math.isfinite(_value):
+        raise ValueError(f"{_name} must be a finite number")
+if PUBLISH_INTERVAL_S <= 0 or not 2 * PUBLISH_INTERVAL_S <= PREDICTION_TTL_S:
+    raise ValueError(
+        "PREDICTION_TTL_S must be at least twice PUBLISH_INTERVAL_S, and both above 0, "
+        "or a healthy prediction could go stale between publishes"
+    )
+if PREDICTION_TTL_S > MAX_PREDICTION_TTL_S:
+    raise ValueError(f"PREDICTION_TTL_S must be at most {MAX_PREDICTION_TTL_S}")
+if VOTE_MAX_AGE_S <= 0:
+    raise ValueError("VOTE_MAX_AGE_S must be above 0")
+if not 0 <= MIN_CONFIDENCE <= 1:
+    raise ValueError("MIN_CONFIDENCE must be between 0 and 1")
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "info").upper()
 
 _log_level_int = getattr(logging, LOG_LEVEL, logging.INFO)
@@ -115,10 +150,19 @@ def make_freki_client(base_url: str) -> httpx.AsyncClient:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    log.info("volva.starting", freki=FREKI_URL, window_size=WINDOW_SIZE)
+    log.info(
+        "volva.starting",
+        freki=FREKI_URL,
+        window_size=WINDOW_SIZE,
+        publish_interval_s=PUBLISH_INTERVAL_S,
+        prediction_ttl_s=PREDICTION_TTL_S,
+        vote_max_age_s=VOTE_MAX_AGE_S,
+        min_confidence=MIN_CONFIDENCE,
+    )
 
     holder = ModelHolder()
     app.state.model_holder = holder
+    live = LiveState()
     stop_event = asyncio.Event()
     app.state.stop_event = stop_event
     app.state.degraded = False
@@ -148,8 +192,27 @@ async def lifespan(app: FastAPI):
             name="refresh_loop",
         ),
         asyncio.create_task(
-            stream_loop(app.state.http, holder, stop_event, window_size=WINDOW_SIZE),
+            stream_loop(
+                app.state.http,
+                holder,
+                live,
+                stop_event,
+                window_size=WINDOW_SIZE,
+                min_confidence=MIN_CONFIDENCE,
+            ),
             name="stream_loop",
+        ),
+        asyncio.create_task(
+            publish_loop(
+                app.state.http,
+                holder,
+                live,
+                stop_event,
+                publish_interval_s=PUBLISH_INTERVAL_S,
+                ttl_s=PREDICTION_TTL_S,
+                vote_max_age_s=VOTE_MAX_AGE_S,
+            ),
+            name="publish_loop",
         ),
         asyncio.create_task(
             _update_model_gauges(holder, stop_event),
@@ -200,7 +263,7 @@ _HEALTH_SCHEMA = {
             "content": {"application/json": {"schema": _HEALTH_SCHEMA}},
         },
         503: {
-            "description": "A background loop (model refresh or inference) has stopped.",
+            "description": "A background loop (model refresh, inference, or publishing) has stopped.",
             "content": {"application/json": {"schema": _HEALTH_SCHEMA}},
         },
     },

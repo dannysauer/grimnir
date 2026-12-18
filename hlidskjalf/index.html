@@ -2058,21 +2058,29 @@ async function loadPrediction() {
     }
     if (!res.ok) return;
     const p = await res.json();
-    const when = new Date(p.timestamp).toLocaleTimeString([], {
+    const when = new Date(p.updated_at || p.timestamp).toLocaleTimeString([], {
       hour: '2-digit', minute: '2-digit', second: '2-digit',
     });
     const rooms = Object.entries(p.rooms || {}).map(([name, r]) => {
       const cls = (r.human_count || 0) > 0 ? 'prediction-room occupied' : 'prediction-room';
       return `<span class="${cls}">${escHtml(displayRoomName(name))} · ${parseInt(r.human_count || 0)}</span>`;
     }).join('');
+    // A stale prediction is the last thing Völva said before it stopped, so
+    // the label says that rather than the state it claims.
+    const state = p.stale ? 'stale' : (p.state || 'occupied');
+    const pillClass = { occupied: 'complete', empty: 'queued', unknown: 'cancelled', stale: 'failed' }[state] || 'queued';
+    const pillText = { occupied: 'occupied', empty: 'nobody home', unknown: 'unknown', stale: 'stale' }[state] || state;
+    const model = p.model_id == null ? 'no model' : `model #${parseInt(p.model_id)}`;
+    const emptyText = p.state === 'unknown' ? 'Völva can\'t tell right now' : 'no rooms';
     card.innerHTML = `
       <div class="rx-header">
         <div>
-          <div class="rx-name">model #${parseInt(p.model_id)}</div>
-          <div class="rx-loc">${escHtml(when)}</div>
+          <div class="rx-name">${escHtml(model)}</div>
+          <div class="rx-loc">${p.stale ? 'last update ' : ''}${escHtml(when)}</div>
         </div>
+        <span class="status-pill ${pillClass}">${escHtml(pillText)}</span>
       </div>
-      <div class="prediction-rooms">${rooms || '<span class="empty">no rooms</span>'}</div>`;
+      <div class="prediction-rooms">${rooms || `<span class="empty">${escHtml(emptyText)}</span>`}</div>`;
   } catch (_) {}
 }
 
