@@ -48,7 +48,7 @@ these docs. `CLAUDE.md` imports it.
 | Freki | `freki/` | FastAPI backend. Serves the dashboard, REST API, SSE streams, model endpoints, and Prometheus metrics. | [API reference](docs/api-reference.md), [Deployment guide](docs/deployment.md) |
 | Nornir | `nornir/` | Training daemon. Claims queued training jobs from Freki, trains scikit-learn models, uploads artifacts, and reports job status. | [API reference](docs/api-reference.md), [Monorepo guide](docs/monorepo.md) |
 | Volva | `volva/` | Live inference service. Consumes Freki's CSI SSE stream, loads the active model, and publishes current room predictions. | [API reference](docs/api-reference.md), [Monorepo guide](docs/monorepo.md) |
-| Hlidskjalf | `hlidskjalf/` | Single-file web dashboard for receiver status, charts, labeling, training jobs, and model management. | [API reference](docs/api-reference.md) |
+| Hlidskjalf | `hlidskjalf/` | Static web dashboard, with no build step, for receiver status, charts, labeling, training jobs, and model management. | [API reference](docs/api-reference.md) |
 | Mimir | `mimir/` | Shared database package. Provides SQLAlchemy models, first-boot SQL migrations, and feature extraction helpers. | [Monorepo guide](docs/monorepo.md) |
 | Bifrost | `bifrost/` | Deployment assets for Docker Compose, Helm, and Ansible. | [Deployment guide](docs/deployment.md) |
 

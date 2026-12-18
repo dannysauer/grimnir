@@ -112,7 +112,7 @@ not the individual service directory.
 | Database | PostgreSQL 13+ with TimescaleDB 2.11+ | External to every shipped deployment. CI tests PostgreSQL 17 with TimescaleDB 2.32.1; older versions might work, but aren't tested. |
 | Schema | Numbered SQL migrations in `csi-models` | Applied at service startup. |
 | ML | scikit-learn, numpy, joblib | Versions are pinned in `nornir/pyproject.toml` and `volva/pyproject.toml`. |
-| Frontend | Vanilla JavaScript, Chart.js 4 | Two static HTML files, no build step. |
+| Frontend | Vanilla JavaScript, Chart.js 4 | Two static HTML files, no build step. Chart.js and its date adapter are vendored in `hlidskjalf/vendor/`. |
 | Observability | structlog, prometheus-client | See the [metrics reference](metrics-reference.md). |
 | Deployment | Docker Compose, Helm, Ansible | Under `bifrost/`. |
 
