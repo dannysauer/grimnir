@@ -187,7 +187,7 @@ Important values:
 | `geri.service.annotations` | `{}` | Use for MetalLB and external-dns annotations. |
 | `freki.ingress.enabled` | `false` | Enables dashboard/API ingress. |
 | `modelUploadAuth.sharedSecret` | Empty | Creates a Secret for model upload auth. Prefer `existingSecret` on shared clusters. |
-| `mlControlAuth.sharedSecret` | Empty | Creates a Secret for Nornir control writes. Prefer `existingSecret` on shared clusters. |
+| `mlControlAuth.sharedSecret` | Empty | Creates a Secret for Nornir control writes and Völva's prediction publish. Prefer `existingSecret` on shared clusters. |
 | `prometheus.serviceMonitor.enabled` | `false` | Requires Prometheus Operator CRDs. |
 | `grafana.dashboard.enabled` | `false` | Creates a dashboard ConfigMap for a Grafana sidecar. |
 | `vpa.enabled` | `false` | Requires Vertical Pod Autoscaler CRDs. |
@@ -260,8 +260,8 @@ published OCI chart instead.
   `freki.env` in Helm values. List exact origins only: Freki refuses `*`,
   wildcard hosts, and bare schemes such as `https:`, and won't start with one.
 - `MODEL_UPLOAD_SHARED_SECRET` protects model upload writes when configured.
-- `ML_CONTROL_SHARED_SECRET` protects Nornir daemon and job-control writes when
-  configured.
+- `ML_CONTROL_SHARED_SECRET` protects Nornir daemon and job-control writes, and
+  Völva's prediction publish, when configured.
 - Do not commit real database URLs, shared secrets, Wi-Fi passwords, kubeconfigs,
   or firmware `config.local.h`.
 

@@ -110,6 +110,7 @@ services:
       PREDICTION_TTL_S:   "60"
       VOTE_MAX_AGE_S:     "30"
       MIN_CONFIDENCE:     "0"
+      ML_CONTROL_SHARED_SECRET: ${ML_CONTROL_SHARED_SECRET:-}
       LOG_LEVEL:       "info"
     networks:
       - grimnir-internal

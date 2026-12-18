@@ -55,11 +55,12 @@ modelUploadAuth:
   existingSecret: ""
   secretKey: MODEL_UPLOAD_SHARED_SECRET  # pragma: allowlist secret
 
-# -- Optional shared secret for Nornir's daemon/job control writes.
-# When configured, Freki requires X-Grimnir-ML-Control-Secret on daemon
-# heartbeats plus job claim/heartbeat/complete/fail, and Nornir sends it
-# automatically. This protects machine-only ML control writes; dashboard/API
-# auth for human users is still tracked separately in #5.
+# -- Optional shared secret for Nornir's daemon/job control writes and Völva's
+# prediction publish. When configured, Freki requires
+# X-Grimnir-ML-Control-Secret on daemon heartbeats, job
+# claim/heartbeat/complete/fail, and PUT /api/predictions/current, and Nornir
+# and Völva send it automatically. This protects machine-only ML control
+# writes; dashboard/API auth for human users is still tracked separately in #5.
 mlControlAuth:
   sharedSecret: ""
   existingSecret: ""
