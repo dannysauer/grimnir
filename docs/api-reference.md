@@ -148,9 +148,13 @@ the same environment variable is configured for the daemon.
 Völva writes the current prediction to Freki. Home Assistant and dashboards
 read it or subscribe to it.
 
+When `ML_CONTROL_SHARED_SECRET` is configured, the `PUT` requires the matching
+`X-Grimnir-ML-Control-Secret` header. Völva sends it when it has the same
+value.
+
 | Method | Path | Query or body | Description |
 |--------|------|---------------|-------------|
-| PUT | `/api/predictions/current` | The envelope below, without `updated_at` and `stale` | Stores the latest envelope in Postgres. Returns `204`, or `422` when the fields disagree. |
+| PUT | `/api/predictions/current` | The envelope below, without `updated_at` and `stale` | Stores the latest envelope in Postgres. Requires ML control secret when configured. Returns `204`, `401` without the matching secret, `403` without the client header, or `422` when the fields disagree. |
 | GET | `/api/predictions/current` | None | Returns the current envelope, or `404` if none has been published. |
 | GET | `/api/predictions/stream` | None | SSE stream that emits the envelope each time Völva publishes it, at least every `PUBLISH_INTERVAL_S` seconds, and once more when it goes stale. |
 

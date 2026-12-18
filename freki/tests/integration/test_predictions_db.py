@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import httpx
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+from freki import ml_auth
+
+CONTROL_SECRET = "control-secret"  # pragma: allowlist secret
 
 ENVELOPE = {
     "timestamp": "2026-12-16T12:00:00+00:00",
@@ -69,3 +74,24 @@ async def test_an_inconsistent_envelope_is_refused_and_changes_nothing(
     body = (await client.get("/api/predictions/current")).json()
     assert body["rooms"] == ENVELOPE["rooms"]
     assert body["updated_at"].endswith("Z")
+
+
+# Verifies GRM-031: with the control secret set, only a publish that carries it
+# changes the current prediction.
+async def test_a_publish_needs_the_control_secret_when_one_is_set(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ml_auth, "ML_CONTROL_SHARED_SECRET", CONTROL_SECRET)
+
+    for headers in ({}, {ml_auth.ML_CONTROL_SECRET_HEADER: "wrong"}):  # pragma: allowlist secret
+        refused = await client.put("/api/predictions/current", json=ENVELOPE, headers=headers)
+        assert refused.status_code == 401
+    assert (await client.get("/api/predictions/current")).status_code == 404
+
+    accepted = await client.put(
+        "/api/predictions/current",
+        json=ENVELOPE,
+        headers={ml_auth.ML_CONTROL_SECRET_HEADER: CONTROL_SECRET},
+    )
+    assert accepted.status_code == 204, accepted.text
+    assert (await client.get("/api/predictions/current")).json()["state"] == "empty"

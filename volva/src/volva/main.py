@@ -35,6 +35,8 @@ Environment variables:
   VOTE_MAX_AGE_S      a receiver's vote stops counting after this (default 30)
   MIN_CONFIDENCE      below this class probability a window names no room
                       (default 0, which turns the check off)
+  ML_CONTROL_SHARED_SECRET  sent to Freki as X-Grimnir-ML-Control-Secret,
+                      which the prediction publish needs when Freki has it set
   LOG_LEVEL         debug | info | warning | error (default info)
 """
 
@@ -67,6 +69,8 @@ PUBLISH_INTERVAL_S = float(os.environ.get("PUBLISH_INTERVAL_S", "15"))
 PREDICTION_TTL_S = int(os.environ.get("PREDICTION_TTL_S", "60"))
 VOTE_MAX_AGE_S = float(os.environ.get("VOTE_MAX_AGE_S", "30"))
 MIN_CONFIDENCE = float(os.environ.get("MIN_CONFIDENCE", "0"))
+ML_CONTROL_SHARED_SECRET = os.environ.get("ML_CONTROL_SHARED_SECRET", "")
+ML_CONTROL_SECRET_HEADER = "X-Grimnir-ML-Control-Secret"  # pragma: allowlist secret
 
 # Freki refuses a longer TTL; keep in step with freki.routers.predictions.
 MAX_PREDICTION_TTL_S = 3600
@@ -135,16 +139,21 @@ async def _update_model_gauges(holder: ModelHolder, stop: asyncio.Event) -> None
             continue
 
 
-def make_freki_client(base_url: str) -> httpx.AsyncClient:
+def make_freki_client(base_url: str, ml_control_secret: str = "") -> httpx.AsyncClient:
     """Build the HTTP client Völva uses for every call to Freki.
 
     It names Völva in the ``X-Grimnir-Client`` header, which Freki requires on
-    the prediction publish.
+    the prediction publish, and sends ``ml_control_secret``, when set, as the
+    ``X-Grimnir-ML-Control-Secret`` header, which the publish also needs when
+    Freki has the secret.
     """
+    headers = {CLIENT_HEADER: "volva"}
+    if ml_control_secret:
+        headers[ML_CONTROL_SECRET_HEADER] = ml_control_secret
     return httpx.AsyncClient(
         base_url=base_url,
         timeout=httpx.Timeout(10.0),
-        headers={CLIENT_HEADER: "volva"},
+        headers=headers,
     )
 
 
@@ -158,6 +167,7 @@ async def lifespan(app: FastAPI):
         prediction_ttl_s=PREDICTION_TTL_S,
         vote_max_age_s=VOTE_MAX_AGE_S,
         min_confidence=MIN_CONFIDENCE,
+        ml_control_secret=bool(ML_CONTROL_SHARED_SECRET),
     )
 
     holder = ModelHolder()
@@ -171,7 +181,7 @@ async def lifespan(app: FastAPI):
     # download, prediction publish) so a hung connection can't wedge a loop.
     # The SSE consumer needs an unbounded read, so predict.stream_loop passes
     # its own read=None timeout on the /api/csi-stream request.
-    app.state.http = make_freki_client(FREKI_URL)
+    app.state.http = make_freki_client(FREKI_URL, ML_CONTROL_SHARED_SECRET)
 
     def _mark_degraded(task: asyncio.Task) -> None:
         # A lifespan task should only finish when stop_event is set. If one

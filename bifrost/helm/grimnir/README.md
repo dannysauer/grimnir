@@ -146,7 +146,7 @@ Common values:
 | `modelUploadAuth.sharedSecret` | `""` | Optional shared secret for `POST /api/models`; creates a Secret when set. |
 | `modelUploadAuth.existingSecret` | `""` | Existing Secret for model upload auth. |
 | `modelUploadAuth.secretKey` | `MODEL_UPLOAD_SHARED_SECRET` | Key for model upload auth. |
-| `mlControlAuth.sharedSecret` | `""` | Optional shared secret for Nornir daemon and job-control writes. |
+| `mlControlAuth.sharedSecret` | `""` | Optional shared secret for Nornir daemon and job-control writes and Völva's prediction publish. |
 | `mlControlAuth.existingSecret` | `""` | Existing Secret for ML control auth. |
 | `mlControlAuth.secretKey` | `ML_CONTROL_SHARED_SECRET` | Key for ML control auth. |
 | `geri.replicaCount` | `1` | Geri replicas. UDP load-balancing should keep each sender on one pod. |
@@ -213,8 +213,8 @@ Use `geri.service.loadBalancerIP` only when your cluster still relies on
   `Host`. That stops DNS rebinding. Add any other name you open the dashboard
   by to `freki.allowedHosts`.
 - `MODEL_UPLOAD_SHARED_SECRET` protects model upload writes when configured.
-- `ML_CONTROL_SHARED_SECRET` protects Nornir daemon and job-control writes when
-  configured.
+- `ML_CONTROL_SHARED_SECRET` protects Nornir daemon and job-control writes, and
+  Völva's prediction publish, when configured.
 - The workloads do not call the Kubernetes API. The chart does not create RBAC
   resources or dedicated service accounts.
 - Pods run as non-root UID 1000, disallow privilege escalation, and use

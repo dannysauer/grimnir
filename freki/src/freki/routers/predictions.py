@@ -31,13 +31,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal, Self
 
 from csi_models import CurrentPrediction, get_session_factory
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import Select, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from ..db import SessionDep
+from ..ml_auth import require_ml_control_secret
 from .rooms import MAX_ROOM_NAME_LENGTH
 
 router = APIRouter()
@@ -161,8 +162,9 @@ def _select_current() -> Select[tuple[Any, datetime, datetime]]:
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 
-@router.put("/current", status_code=204)
+@router.put("/current", status_code=204, dependencies=[Depends(require_ml_control_secret)])
 async def put_current(body: PredictionUpdate, session: SessionDep):
+    """Store Völva's latest prediction. Needs the ML control secret when set."""
     payload = body.model_dump(mode="json")
     stmt = (
         insert(CurrentPrediction)
