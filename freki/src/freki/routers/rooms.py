@@ -22,7 +22,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..backfill import set_backfill_timeouts
+from ..backfill import lock_label_changes
 from ..db import SessionDep
 from ..training_samples_access import is_training_samples_permission_error
 
@@ -120,6 +120,18 @@ async def create_room(body: RoomCreate, session: SessionDep):
 
 @router.patch("/{room_name}", response_model=RoomOut)
 async def update_room(room_name: str, body: RoomUpdate, session: SessionDep):
+    if body.name is not None:
+        # A rename rewrites labels, so it takes the label-change lock before
+        # touching the room row, as label changes do (#105).
+        try:
+            await lock_label_changes(session)
+        except DBAPIError as exc:
+            await session.rollback()
+            log.warning("room.rename_skipped", reason="db_error", error=str(exc.orig))
+            raise HTTPException(
+                status_code=503,
+                detail="Another label or room change is still running; retry shortly.",
+            ) from None
     result = await session.execute(select(Room).where(Room.name == room_name))
     room = result.scalar_one_or_none()
     if room is None:
@@ -155,7 +167,6 @@ async def update_room(room_name: str, body: RoomUpdate, session: SessionDep):
     # rather than hanging the request.
     if new_name != old_name:
         try:
-            await set_backfill_timeouts(session)
             await session.execute(
                 update(CsiSample).where(CsiSample.label == old_name).values(label=new_name)
             )
@@ -172,7 +183,7 @@ async def update_room(room_name: str, body: RoomUpdate, session: SessionDep):
             )
             raise HTTPException(
                 status_code=503,
-                detail="Room rename could not acquire the CSI table in time; retry shortly.",
+                detail="Room rename could not relabel samples in time; retry shortly.",
             ) from None
     else:
         await session.commit()
