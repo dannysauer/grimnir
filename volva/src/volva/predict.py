@@ -275,10 +275,16 @@ def _handle_row(
     if layout is None:
         csi_rows_dropped.labels(reason="bad_row").inc()
         return False
-    if model.layout is not None and layout != model.layout:
-        csi_rows_dropped.labels(reason="other_layout").inc()
-        return False
     rs = receivers.setdefault(rid, _ReceiverState())
+    if model.layout is not None and layout != model.layout:
+        # Nornir ends a window at any layout change, so a row in another
+        # layout ends this one too, even though the row itself is dropped.
+        csi_rows_dropped.labels(reason="other_layout").inc()
+        if rs.buf:
+            csi_rows_dropped.labels(reason="layout_change").inc(len(rs.buf))
+            rs.buf.clear()
+        rs.layout = layout
+        return False
     row_time = _row_time(row)
     if (
         rs.buf

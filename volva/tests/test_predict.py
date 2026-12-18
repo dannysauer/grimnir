@@ -300,6 +300,32 @@ def test_handle_row_drops_rows_of_a_layout_the_model_was_not_trained_on(
     assert len(receivers[7].buf) == 1
 
 
+def test_a_row_in_another_layout_ends_the_window_as_in_training(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Nornir discards a partial window at any layout change, so widths
+    # 2, 2, 4, 2 with a three-row window make no training window, and must
+    # make no vote either.
+    votes: list[int] = []
+    monkeypatch.setattr(
+        predict, "_predict_once", lambda model, buf, conf: votes.append(len(buf)) or "kitchen"
+    )
+    model = _model(ROOMS, layout=(20, 2, 0))
+    receivers: dict[int, predict._ReceiverState] = {}
+    before = _dropped("layout_change")
+
+    for width in (2, 2, 4, 2):
+        predict._handle_row(_row(width=width), model, receivers, 3, 0.0)
+
+    assert votes == []
+    assert _dropped("layout_change") == before + 2
+
+    for width in (2, 2):
+        predict._handle_row(_row(width=width), model, receivers, 3, 0.0)
+
+    assert votes == [3]
+
+
 def test_handle_row_ends_the_window_when_a_receivers_layout_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
