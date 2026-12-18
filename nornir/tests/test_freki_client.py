@@ -103,7 +103,10 @@ async def test_a_wrong_url_scheme_fails_at_once() -> None:
 
 def test_a_secret_that_cannot_be_a_header_is_refused_without_showing_it() -> None:
     with pytest.raises(ValueError, match="ML_CONTROL_SHARED_SECRET") as excinfo:
-        FrekiClient(base_url="http://freki.test", ml_control_shared_secret="s3cr3t\n")
+        FrekiClient(
+            base_url="http://freki.test",
+            ml_control_shared_secret="s3cr3t\n",  # pragma: allowlist secret
+        )
 
     assert "s3cr3t" not in str(excinfo.value)
 
