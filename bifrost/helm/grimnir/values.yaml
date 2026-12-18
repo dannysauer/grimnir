@@ -175,6 +175,8 @@ freki:
   # FRAME_ANCESTORS lists the sites allowed to show Freki in a frame, such as a
   # Home Assistant iframe panel: FRAME_ANCESTORS: "https://ha.example.com".
   # Unset, no site may frame it.
+  # ORPHAN_CHECK_INTERVAL_S, ORPHAN_TIMEOUT_S, and MAX_JOB_ATTEMPTS tune the
+  # training-job reaper; docs/api-reference.md lists their defaults.
   env:
     HOST: "0.0.0.0"
     LOG_LEVEL: "info"

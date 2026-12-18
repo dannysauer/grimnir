@@ -50,7 +50,8 @@ what to measure.
 | ID | Requirement | Verified by |
 | --- | --- | --- |
 | GRM-020 | Freki MUST hand a queued training job to at most one daemon. | `freki/tests/integration/test_training_jobs_db.py` |
-| GRM-021 | Freki MUST fail a running job whose heartbeat is older than `ORPHAN_TIMEOUT_S`. | unverified |
+| GRM-021 | Freki MUST fail a running job whose heartbeat is older than `ORPHAN_TIMEOUT_S`. | `freki/tests/integration/test_orphan_reaper_db.py` |
+| GRM-048 | Freki MUST NOT queue a retry of a stalled training job whose `attempt` is `MAX_JOB_ATTEMPTS` or higher. | `freki/tests/integration/test_orphan_reaper_db.py` |
 | GRM-022 | Nornir and Völva MUST compute features with `csi_models.features.extract_features`. | unverified |
 | GRM-023 | Völva MUST refuse a model whose `feature_config.version` differs from its own `FEATURE_VERSION`. | unverified |
 | GRM-024 | Völva MUST keep serving the loaded model when a model refresh fails. | unverified |

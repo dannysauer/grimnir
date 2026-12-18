@@ -127,7 +127,9 @@ training job claim, heartbeat, complete, and fail calls.
 | POST | `/api/training-jobs/{job_id}/cancel` | None | Cancels a queued or running job. |
 
 Training jobs use these statuses: `queued`, `running`, `failed`, `complete`,
-and `cancelled`.
+and `cancelled`. Every job object also has `attempt`, which is 1 for a job
+someone queued and one more for each copy the reaper queues, and `retry_of`,
+the id of the job a copy retries, or `null`.
 
 ## Models
 
@@ -193,6 +195,7 @@ debugging API or stream behavior:
 | Freki | `ALLOWED_HOSTS` | empty | Comma-separated host names Freki answers to, besides IP addresses and `localhost`, which always work. `*.example.com` allows every name under `example.com`, and `*` turns the check off. Any other `Host` gets `400`. Names only: an entry with a port, a scheme, or a wildcard anywhere but the front stops Freki at startup. Compose always adds `freki`; Helm adds the Service's in-cluster names and the ingress hosts. |
 | Freki | `ORPHAN_CHECK_INTERVAL_S` | `60` | Poll interval for the training-job orphan reaper. |
 | Freki | `ORPHAN_TIMEOUT_S` | `300` | Running-job heartbeat age before the reaper marks it failed. |
+| Freki | `MAX_JOB_ATTEMPTS` | `3` | Runs a training job gets before the reaper stops queuing copies of it. Values outside 1 to 100 are clamped, and a value that isn't an integer stops Freki at startup. |
 | Freki | `CSI_STREAM_INTERVAL_MS` | `200` | Poll interval for `/api/csi-stream`; values below 50 ms are clamped to 50 ms. |
 | Freki | `CSI_STREAM_MAX_BATCH` | `200` | Maximum CSI rows emitted per stream poll before older backlog is skipped. |
 | Geri | `ACK_INTERVAL_S` | `5` | Minimum seconds between UDP ACKs sent to the same Muninn sender address. |
