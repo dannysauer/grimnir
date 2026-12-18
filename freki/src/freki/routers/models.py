@@ -142,7 +142,10 @@ async def upload_model(
         raise HTTPException(status_code=422, detail="metrics and feature_config must be objects")
 
     try:
-        FeatureConfig.model_validate(feature_config_obj)
+        # Store the parsed form, so every stored config loads in Völva.
+        feature_config_obj = FeatureConfig.model_validate(feature_config_obj).model_dump(
+            mode="json"
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"Invalid feature_config: {exc}") from exc
 

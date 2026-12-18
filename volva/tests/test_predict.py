@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 import numpy as np
 import pytest
+from csi_models.features import FeatureConfig, Layout
 from volva.model_loader import ActiveModel, ModelHolder
 
 from volva import predict
@@ -19,15 +20,28 @@ NOW = 1_000.0
 MAX_AGE = 30.0
 
 
-def _model(classes: list[str], classifier: object | None = None) -> ActiveModel:
+def _model(
+    classes: list[str], classifier: object | None = None, layout: Layout | None = None
+) -> ActiveModel:
     return ActiveModel(
         id=1,
         name="test",
         classifier=classifier if classifier is not None else object(),
-        feature_config=object(),
+        feature_config=FeatureConfig(),
         classes=classes,
         created_at=datetime(2026, 6, 1, tzinfo=UTC),
+        layout=layout,
     )
+
+
+def _row(width: int = 2, receiver_id: int = 7, t: float = 0.0) -> dict[str, Any]:
+    return {
+        "time": datetime.fromtimestamp(1_780_000_000 + t, tz=UTC).isoformat(),
+        "receiver_id": receiver_id,
+        "bandwidth": 20,
+        "amplitude": [1.0] * width,
+        "phase": [0.0] * width,
+    }
 
 
 def _receivers(*vote_lists: list[tuple[predict.Vote, float]]) -> dict[int, predict._ReceiverState]:
@@ -227,10 +241,10 @@ def test_handle_row_buffers_until_window_is_full(monkeypatch: pytest.MonkeyPatch
     receivers: dict[int, predict._ReceiverState] = {}
 
     for _ in range(2):
-        assert predict._handle_row({"receiver_id": 7}, model, receivers, 3, 0.0) is False
+        assert predict._handle_row(_row(), model, receivers, 3, 0.0) is False
     assert len(receivers[7].buf) == 2
 
-    changed = predict._handle_row({"receiver_id": 7}, model, receivers, 3, 0.0)
+    changed = predict._handle_row(_row(), model, receivers, 3, 0.0)
 
     assert changed is True
     assert receivers[7].buf == []  # window consumed
@@ -243,13 +257,109 @@ def test_handle_row_clears_window_on_extract_error(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(predict, "_predict_once", _boom)
     receivers = {7: predict._ReceiverState()}
-    receivers[7].buf = [{"receiver_id": 7}, {"receiver_id": 7}]
+    receivers[7].buf = [_row(), _row()]
+    receivers[7].layout = (20, 2, 0)
 
-    changed = predict._handle_row({"receiver_id": 7}, _model(ROOMS), receivers, 3, 0.0)
+    changed = predict._handle_row(_row(), _model(ROOMS), receivers, 3, 0.0)
 
     assert changed is False
     assert receivers[7].buf == []  # window dropped so a bad frame can't wedge it
     assert list(receivers[7].votes) == []
+
+
+def _dropped(reason: str) -> float:
+    return predict.csi_rows_dropped.labels(reason=reason)._value.get()
+
+
+def test_handle_row_drops_and_counts_a_row_it_cannot_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(predict, "_predict_once", lambda model, buf, conf: "kitchen")
+    receivers: dict[int, predict._ReceiverState] = {}
+    before = _dropped("bad_row")
+
+    changed = predict._handle_row(_row(width=0), _model(ROOMS), receivers, 3, 0.0)
+
+    assert changed is False
+    assert receivers == {}
+    assert _dropped("bad_row") == before + 1
+
+
+def test_handle_row_drops_rows_of_a_layout_the_model_was_not_trained_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(predict, "_predict_once", lambda model, buf, conf: "kitchen")
+    model = _model(ROOMS, layout=(20, 2, 0))
+    receivers: dict[int, predict._ReceiverState] = {}
+    before = _dropped("other_layout")
+
+    assert predict._handle_row(_row(width=4), model, receivers, 3, 0.0) is False
+    assert predict._handle_row(_row(width=2), model, receivers, 3, 0.0) is False
+
+    assert _dropped("other_layout") == before + 1
+    assert len(receivers[7].buf) == 1
+
+
+def test_a_row_in_another_layout_ends_the_window_as_in_training(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Nornir discards a partial window at any layout change, so widths
+    # 2, 2, 4, 2 with a three-row window make no training window, and must
+    # make no vote either.
+    votes: list[int] = []
+    monkeypatch.setattr(
+        predict, "_predict_once", lambda model, buf, conf: votes.append(len(buf)) or "kitchen"
+    )
+    model = _model(ROOMS, layout=(20, 2, 0))
+    receivers: dict[int, predict._ReceiverState] = {}
+    before = _dropped("layout_change")
+
+    for width in (2, 2, 4, 2):
+        predict._handle_row(_row(width=width), model, receivers, 3, 0.0)
+
+    assert votes == []
+    assert _dropped("layout_change") == before + 2
+
+    for width in (2, 2):
+        predict._handle_row(_row(width=width), model, receivers, 3, 0.0)
+
+    assert votes == [3]
+
+
+def test_handle_row_ends_the_window_when_a_receivers_layout_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    votes: list[int] = []
+
+    def _vote(model: object, buf: list[dict[str, Any]], conf: float) -> str:
+        votes.append(len(buf[0]["amplitude"]))
+        return "kitchen"
+
+    monkeypatch.setattr(predict, "_predict_once", _vote)
+    model = _model(ROOMS)  # records no layout, so any one layout per window
+    receivers: dict[int, predict._ReceiverState] = {}
+    before = _dropped("layout_change")
+
+    for row in [_row(2), _row(2), _row(4), _row(4), _row(4)]:
+        predict._handle_row(row, model, receivers, 3, 0.0)
+
+    assert _dropped("layout_change") == before + 2
+    assert votes == [4]  # the one full window is all width 4
+
+
+def test_handle_row_ends_the_window_when_a_receiver_goes_quiet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(predict, "_predict_once", lambda model, buf, conf: "kitchen")
+    model = _model(ROOMS)
+    receivers: dict[int, predict._ReceiverState] = {}
+    before = _dropped("gap")
+
+    for t in [0.0, 0.1, 61.0]:  # a minute of silence before the third row
+        assert predict._handle_row(_row(t=t), model, receivers, 3, 0.0) is False
+
+    assert _dropped("gap") == before + 2
+    assert len(receivers[7].buf) == 1
 
 
 class _RecordingFreki:
@@ -447,7 +557,7 @@ async def test_stream_loop_resets_votes_on_a_model_swap_and_keeps_them_over_a_re
     holder.set(_model(ROOMS))
     live = predict.LiveState(receivers=_receivers([("garage", NOW)]), model_id=99)
     stop = asyncio.Event()
-    rows = [{"receiver_id": 7}, {"receiver_id": 7}, {"receiver_id": 7}]
+    rows = [_row(), _row(), _row()]
     # The first session casts one vote and leaves a partial window; the second
     # finds the partial window gone and the vote still there.
     sessions = [_FakeSource(rows[:3] + rows[:1], _ok()), _FakeSource([], _ok())]
@@ -479,7 +589,7 @@ async def test_stream_loop_treats_an_error_status_as_a_lost_stream(
     live = predict.LiveState()
     stop = asyncio.Event()
     bad = httpx.Response(503, request=httpx.Request("GET", "http://freki/api/csi-stream"))
-    sessions = [_FakeSource([{"receiver_id": 7}], bad)]
+    sessions = [_FakeSource([_row()], bad)]
     monkeypatch.setattr(predict, "aconnect_sse", _fake_connect(sessions, stop))
 
     await asyncio.wait_for(

@@ -20,7 +20,10 @@ async def _register_daemon(client: httpx.AsyncClient, name: str) -> int:
 async def _queue_job(client: httpx.AsyncClient, engine: AsyncEngine) -> int:
     async with engine.begin() as conn:
         await conn.execute(
-            text("INSERT INTO rooms (name, floor) VALUES ('kitchen', 0) ON CONFLICT DO NOTHING")
+            text(
+                "INSERT INTO rooms (name, floor) VALUES ('kitchen', 0), ('office', 0) "
+                "ON CONFLICT DO NOTHING"
+            )
         )
     response = await client.post(
         "/api/training-jobs",
@@ -29,7 +32,7 @@ async def _queue_job(client: httpx.AsyncClient, engine: AsyncEngine) -> int:
                 "model_type": "random_forest",
                 "time_start": "2026-11-01T00:00:00Z",
                 "time_end": "2026-11-01T01:00:00Z",
-                "rooms": ["kitchen"],
+                "rooms": ["kitchen", "office"],
             }
         },
     )
@@ -103,3 +106,23 @@ async def test_job_updates_require_the_claim(
     )
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "complete"
+
+
+async def test_a_spec_with_an_unknown_key_is_rejected_at_creation(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    await _queue_job(client, engine)  # seeds the rooms
+    response = await client.post(
+        "/api/training-jobs",
+        json={
+            "spec": {
+                "time_start": "2026-11-01T00:00:00Z",
+                "time_end": "2026-11-01T01:00:00Z",
+                "rooms": ["kitchen", "office"],
+                "feature_config": {"version": 1, "normalize": True},
+            }
+        },
+    )
+
+    assert response.status_code == 422
+    assert "normalize" in response.text
