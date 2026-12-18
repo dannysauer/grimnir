@@ -92,8 +92,8 @@ _INT32_MAX = 2**31 - 1
 def _decode_cursor(cursor: str) -> tuple[datetime, int, str | None]:
     """Decode a cursor. ``m`` is None for a cursor issued before it existed.
 
-    Every malformed cursor raises a 422, so a client's bad value never
-    reaches the database as something Postgres refuses.
+    Every malformed cursor raises a 422. A value of the wrong type would
+    otherwise raise ``TypeError`` here or fail in asyncpg, and both are 500s.
     """
     try:
         payload = base64.urlsafe_b64decode(cursor.encode("ascii"))
