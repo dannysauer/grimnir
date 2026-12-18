@@ -5,8 +5,11 @@ GET /api/training-data  — cursor-paginated bulk export of labeled CSI samples.
 
 Queries the ``training_samples`` hypertable (materialized on label create by
 `labels.py`). Nornir loops until `next_cursor` is null. Freki memory stays flat
-because each page is bounded by ``page_size`` and the query uses the unique
-``(time, receiver_id)`` index for efficient seek-paging.
+because each page is bounded by ``page_size`` and the query seeks by
+``(time, receiver_id, transmitter_mac)``. That's unique in
+``training_samples``. The ``csi_samples`` fallback has no unique key, and
+the transmitter keeps two transmitters' rows at one receiver and instant
+from being lost.
 
 Query params
 ------------
@@ -77,17 +80,44 @@ class TrainingDataPage(BaseModel):
 # ── Cursor helpers ────────────────────────────────────────────────────────────
 
 
-def _encode_cursor(time: datetime, receiver_id: int) -> str:
-    payload = json.dumps({"t": time.isoformat(), "r": receiver_id}).encode("utf-8")
-    return base64.urlsafe_b64encode(payload).decode("ascii")
+def _encode_cursor(time: datetime, receiver_id: int, transmitter_mac: str) -> str:
+    payload = json.dumps({"t": time.isoformat(), "r": receiver_id, "m": transmitter_mac})
+    return base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii")
 
 
-def _decode_cursor(cursor: str) -> tuple[datetime, int]:
+_MAX_CURSOR_MAC_LENGTH = 64
+_INT32_MAX = 2**31 - 1
+
+
+def _decode_cursor(cursor: str) -> tuple[datetime, int, str | None]:
+    """Decode a cursor. ``m`` is None for a cursor issued before it existed.
+
+    Every malformed cursor raises a 422, so a client's bad value never
+    reaches the database as something Postgres refuses.
+    """
     try:
         payload = base64.urlsafe_b64decode(cursor.encode("ascii"))
         obj = json.loads(payload)
-        return datetime.fromisoformat(obj["t"]), int(obj["r"])
-    except (ValueError, KeyError) as exc:
+        if not isinstance(obj, dict):
+            raise ValueError("not an object")
+        time, receiver_id, mac = obj["t"], obj["r"], obj.get("m")
+        if not isinstance(time, str):
+            raise ValueError("t must be a string")
+        parsed_time = datetime.fromisoformat(time)
+        if parsed_time.tzinfo is None:
+            raise ValueError("t must include a time zone")
+        if not 1900 <= parsed_time.year <= 9000:
+            raise ValueError("t is out of range")
+        if isinstance(receiver_id, bool) or not isinstance(receiver_id, int):
+            raise ValueError("r must be an integer")
+        if not 0 <= receiver_id <= _INT32_MAX:
+            raise ValueError("r is out of range")
+        if mac is not None and (
+            not isinstance(mac, str) or len(mac) > _MAX_CURSOR_MAC_LENGTH or not mac.isprintable()
+        ):
+            raise ValueError("m must be a short printable string")
+        return parsed_time, receiver_id, mac
+    except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=f"Invalid cursor: {exc}") from exc
 
 
@@ -107,15 +137,21 @@ def _training_query(
             model.time < time_end,
             model.label.in_(room_list),
         )
-        .order_by(model.time.asc(), model.receiver_id.asc())
+        .order_by(model.time.asc(), model.receiver_id.asc(), model.transmitter_mac.asc())
         .limit(page_size + 1)
     )
 
     if cursor is not None:
-        cursor_time, cursor_receiver_id = _decode_cursor(cursor)
-        stmt = stmt.where(
-            tuple_(model.time, model.receiver_id) > tuple_(cursor_time, cursor_receiver_id)
-        )
+        cursor_time, cursor_receiver_id, cursor_mac = _decode_cursor(cursor)
+        if cursor_mac is None:
+            stmt = stmt.where(
+                tuple_(model.time, model.receiver_id) > tuple_(cursor_time, cursor_receiver_id)
+            )
+        else:
+            stmt = stmt.where(
+                tuple_(model.time, model.receiver_id, model.transmitter_mac)
+                > tuple_(cursor_time, cursor_receiver_id, cursor_mac)
+            )
 
     return stmt
 
@@ -172,7 +208,11 @@ async def get_training_data(
 
     has_more = len(samples) > page_size
     page = samples[:page_size]
-    next_cursor = _encode_cursor(page[-1].time, page[-1].receiver_id) if has_more and page else None
+    next_cursor = (
+        _encode_cursor(page[-1].time, page[-1].receiver_id, page[-1].transmitter_mac)
+        if has_more and page
+        else None
+    )
 
     return TrainingDataPage(
         rows=[TrainingSampleOut.model_validate(s) for s in page],
