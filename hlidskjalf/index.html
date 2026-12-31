@@ -1515,12 +1515,12 @@ function updateElapsed() {
   if (el) el.textContent = m > 0 ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
 }
 
+const MAX_LABEL_MS = 24 * 60 * 60 * 1000;
+
 async function leaveRoom() {
   if (!liveRoom || !liveEnterTime) return;
   const leaveBtn = document.getElementById('live-leave-btn');
   if (leaveBtn?.disabled) return;
-  const time_start = liveEnterTime.toISOString();
-  const time_end   = new Date().toISOString();
   const occupants  = parseInt(document.getElementById('live-occupants').value, 10) || 1;
   const notes      = document.getElementById('live-notes-active').value.trim() || null;
   const controller = new AbortController();
@@ -1531,18 +1531,32 @@ async function leaveRoom() {
       leaveBtn.disabled = true;
       leaveBtn.textContent = 'Saving…';
     }
-    const res = await fetch(`${API}/api/labels`, {
-      method: 'POST',
-      headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ room: liveRoom, time_start, time_end, occupants, notes }),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      const body = await res.text();
-      let detail;
-      try { detail = JSON.parse(body).detail; } catch (_) { detail = body || `HTTP ${res.status}`; }
-      toast(detail ?? `HTTP ${res.status}`, 'warn');
-      return;
+    // Freki refuses a label longer than 24 hours, so a longer session is
+    // saved as consecutive labels. After a failure, the saved part is
+    // dropped from the session, so retrying doesn't save it twice.
+    const leaveTime = new Date();
+    while (liveEnterTime < leaveTime) {
+      const chunkEnd = new Date(Math.min(leaveTime, liveEnterTime.getTime() + MAX_LABEL_MS));
+      const res = await fetch(`${API}/api/labels`, {
+        method: 'POST',
+        headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          room: liveRoom,
+          time_start: liveEnterTime.toISOString(),
+          time_end: chunkEnd.toISOString(),
+          occupants,
+          notes,
+        }),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const body = await res.text();
+        let detail;
+        try { detail = JSON.parse(body).detail; } catch (_) { detail = body || `HTTP ${res.status}`; }
+        toast(detail ?? `HTTP ${res.status}`, 'warn');
+        return;
+      }
+      liveEnterTime = chunkEnd;
     }
     toast(`${displayRoomName(liveRoom)} logged`, 'ok');
     resetLiveState();

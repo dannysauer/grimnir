@@ -18,9 +18,12 @@ def _room(name: str, floor: int = 0) -> SimpleNamespace:
 async def test_update_room_rename_rewrites_both_label_tables_atomically() -> None:
     session = FakeSession(
         execute_results=[
-            FakeExecuteResult(scalar_value=_room("kitchen")),  # lookup by old name
+            FakeExecuteResult(),  # lock_timeout for the lock wait
+            FakeExecuteResult(),  # label-change lock
             FakeExecuteResult(),  # SET LOCAL lock_timeout
             FakeExecuteResult(),  # SET LOCAL statement_timeout
+            FakeExecuteResult(),  # lift the decompression limit
+            FakeExecuteResult(scalar_value=_room("kitchen")),  # lookup by old name
             FakeExecuteResult(),  # UPDATE csi_samples
             FakeExecuteResult(),  # UPDATE training_samples (savepoint)
             FakeExecuteResult(scalar_value=_room("pantry")),  # re-query by new name
@@ -32,7 +35,7 @@ async def test_update_room_rename_rewrites_both_label_tables_atomically() -> Non
     assert result.name == "pantry"
     assert session.commits == 1
     assert session.nested_begins == 1
-    statement, args, _ = session.execute_calls[4]
+    statement, args, _ = session.execute_calls[7]
     assert "UPDATE training_samples" in str(statement)
     assert args[0] == {"new_name": "pantry", "old_name": "kitchen"}
 
@@ -41,9 +44,12 @@ async def test_update_room_rename_rewrites_both_label_tables_atomically() -> Non
 async def test_update_room_rename_survives_training_samples_permission_error() -> None:
     session = FakeSession(
         execute_results=[
-            FakeExecuteResult(scalar_value=_room("kitchen")),
+            FakeExecuteResult(),  # lock_timeout for the lock wait
+            FakeExecuteResult(),  # label-change lock
             FakeExecuteResult(),  # SET LOCAL lock_timeout
             FakeExecuteResult(),  # SET LOCAL statement_timeout
+            FakeExecuteResult(),  # lift the decompression limit
+            FakeExecuteResult(scalar_value=_room("kitchen")),
             FakeExecuteResult(),  # UPDATE csi_samples
             ProgrammingError(
                 "UPDATE training_samples ...",

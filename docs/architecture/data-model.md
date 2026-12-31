@@ -40,27 +40,57 @@ missing migrations `003` and `005`, so don't rely on them
 
 ## How a label reaches the training set
 
-A label is a time range and a room. When Freki saves one, it writes the room
-name into `csi_samples.label` for every sample in that range, and copies those
-rows into `training_samples`. Deleting a label clears the range and reapplies
-any other label that overlaps it. Renaming a room rewrites the stored name in
-`labels`, `csi_samples`, and `training_samples` in one transaction, with one
-exception: if the database role may not update `training_samples`, the rename
-still commits and that table keeps the old name
+A label is a time range and a room. Whenever a label is created or deleted,
+or its room changes, Freki relabels the samples in that label's range from
+the `labels` table. Each sample gets the room of the label that covers it. Where labels
+overlap, the one that starts latest wins, so a short label inside a long one
+keeps its room. A tie goes to the label created last.
+
+For example, a kitchen label from 12:00 to 13:00 UTC with an office label from
+12:10 to 12:20 inside it labels 12:15 as office and 12:30 as kitchen.
+Deleting the office label turns 12:15 back into kitchen.
+
+Freki relabels `csi_samples.label` in place. It also copies any labeled raw
+rows that `training_samples` doesn't hold yet, and relabels `training_samples`
+in place. The only training rows Freki deletes are those no label covers any
+more. That matters because raw samples expire after 14 days: once they're
+gone, a training row can't be copied again, so a delete or edit must never
+throw away a row that's still labeled.
+
+`PATCH /api/labels/{id}` changes a label's room, occupant count, or notes, but
+not its time range. Moving a range would need raw samples that may no longer
+exist.
+
+Renaming a room rewrites the stored name in `labels`, `csi_samples`, and
+`training_samples` in one transaction, with one exception: if the database
+role may not update `training_samples`, the rename still commits and that
+table keeps the old name
 ([#107](https://github.com/dannysauer/grimnir/issues/107)).
 
 Label writes on large ranges are slow, so Freki runs them with lock and
-statement timeouts. A rename or delete that can't finish in time returns `503`
-and changes nothing.
+statement timeouts. A delete, a room change, or a rename that can't finish in
+time returns `503` and changes nothing. Each relabel step is one statement,
+however many labels overlap the range, and it reads only the labels that
+overlap. A label can be at most 24 hours long. Inside these writes, room
+renames included, Freki lifts TimescaleDB's limit on rows decompressed per
+transaction, so a long label in a compressed chunk is bounded by the
+statement timeout alone.
 
-The copy into `training_samples` is best effort on both paths. After a label
-is created or deleted, Freki syncs the range in a separate step, and a failure
-there is logged and not retried, which can leave the two tables out of step
-([#64](https://github.com/dannysauer/grimnir/issues/64)). The sync after a
-delete removes the range's training rows and rebuilds them from `csi_samples`.
-Once the raw samples have expired there is nothing to rebuild from, so
-deleting or correcting a label older than 14 days erases its training rows
-([#105](https://github.com/dannysauer/grimnir/issues/105)).
+Deletes, room changes, room renames, and every relabel take one PostgreSQL
+advisory lock before they touch a label or room row, so they run one at a
+time, and each relabel reads the labels as the last change left them. A
+create's insert doesn't wait for the lock, but its background relabel does,
+for up to 60 seconds. A PATCH, DELETE, or rename that waits more than 2
+seconds returns `503`.
+
+The `training_samples` step is best effort. Freki runs it after the label
+change commits, and a failure there is logged and not retried, which can
+leave the two tables out of step
+([#64](https://github.com/dannysauer/grimnir/issues/64)). The `csi_samples`
+step after a create runs in the background and is best effort too. A later
+create, delete, or room change whose range covers the drifted rows brings
+each table back in line when its own step succeeds. A background relabel that
+doesn't finish logs `label.backfill_incomplete`.
 
 A label says one thing about a time range: a room name and an occupant count.
 It can't say who was there, whether an occupant was a pet, or what they were

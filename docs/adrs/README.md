@@ -27,4 +27,5 @@ written down, the record says so instead of guessing.
 | 2026-12-16 | [Give each prediction an explicit state and an expiry](2026-12-16-prediction-state-and-expiry.md) | Accepted |
 | 2026-12-16 | [Score models on held-out sessions, and upload one fitted on everything](2026-12-16-score-models-on-held-out-sessions.md) | Accepted |
 | 2026-12-18 | [Complete a training job with its model upload](2026-12-18-complete-jobs-with-the-model-upload.md) | Accepted |
+| 2026-12-18 | [Relabel samples in place, and let the latest-starting label win](2026-12-18-relabel-samples-in-place.md) | Accepted |
 | 2026-12-30 | [Bound a model's size at every step, and give each ML service a memory limit](2026-12-30-bound-model-size-end-to-end.md) | Accepted |
