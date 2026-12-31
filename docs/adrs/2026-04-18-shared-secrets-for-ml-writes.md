@@ -83,3 +83,7 @@ shows it was evaluated.
   secret, so either can make the other's guarded writes, though a job's
   heartbeat, complete, and fail calls still need its claim token. A separate
   publish secret was not adopted. The decision is otherwise unchanged.
+- 2026-12-18: a model upload for a training job now also needs
+  `X-Grimnir-ML-Control-Secret` and the job's claim. See
+  [Complete a training job with its model upload](2026-12-18-complete-jobs-with-the-model-upload.md).
+  The decision is unchanged.
