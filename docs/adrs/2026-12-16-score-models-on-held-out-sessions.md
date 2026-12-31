@@ -127,3 +127,11 @@ revisiting once rooms have more sessions.
 
 Its metrics would describe exactly the uploaded model, but it would never
 learn from the held-out sessions, which with this little data is a real loss.
+
+## Corrections
+
+- 2026-12-30: Völva's memory limit is 2 GiB, not 1 GiB, and Nornir, Freki, and
+  Völva now all have limits and refuse an oversized model. A job also fails
+  when more than a quarter of its windows aren't in the most common layout.
+  See [Bound a model's size at every step](2026-12-30-bound-model-size-end-to-end.md).
+  The decision on scoring is unchanged.

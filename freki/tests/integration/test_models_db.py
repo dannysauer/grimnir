@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
+from typing import Any
 
 import httpx
 import pytest
@@ -124,6 +126,48 @@ async def test_upload_returns_the_stored_model(
     assert body["name"] == "uploaded"
     assert body["size_bytes"] == 3
     assert body["is_active"] is False
+
+
+def _upload(client: httpx.AsyncClient, data: bytes) -> Coroutine[Any, Any, httpx.Response]:
+    return client.post(
+        "/api/models",
+        data={"name": "uploaded", "metrics": "{}", "feature_config": '{"version": 1}'},
+        files={"model_data": ("model.joblib", data, "application/octet-stream")},
+    )
+
+
+# Verifies GRM-049: the exact limit, past what the declared body length can tell.
+async def test_a_model_over_the_limit_is_not_stored(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(models, "MAX_MODEL_BYTES", 4)
+
+    over = await _upload(client, b"12345")
+    at_limit = await _upload(client, b"1234")
+
+    assert over.status_code == 413, over.text
+    assert at_limit.status_code == 201, at_limit.text
+    assert [m["size_bytes"] for m in (await client.get("/api/models")).json()] == [4]
+
+
+async def test_uploads_take_turns(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A semaphore stays tied to the first event loop that waits on it.
+    turn = asyncio.Semaphore(1)
+    monkeypatch.setattr(models, "_upload_turn", turn)
+    async with turn:
+        waiting = asyncio.create_task(_upload(client, b"1"))
+        done, _ = await asyncio.wait({waiting}, timeout=0.3)
+        assert not done
+
+        monkeypatch.setattr(models, "UPLOAD_TURN_TIMEOUT_S", 0.05)
+        refused = await _upload(client, b"1")
+        assert refused.status_code == 503
+        assert "retry-after" in refused.headers
+
+    assert (await asyncio.wait_for(waiting, timeout=10)).status_code == 201
+    assert not turn.locked()
 
 
 async def test_activation_times_out_with_503_when_the_lock_is_held(

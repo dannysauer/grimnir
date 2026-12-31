@@ -19,6 +19,7 @@ spec:
   resourcePolicy:
     containerPolicies:
       - containerName: geri
+        controlledValues: RequestsOnly
         minAllowed:
           {{- toYaml .Values.vpa.geri.minAllowed | nindent 10 }}
         maxAllowed:
@@ -41,6 +42,7 @@ spec:
   resourcePolicy:
     containerPolicies:
       - containerName: freki
+        controlledValues: RequestsOnly
         minAllowed:
           {{- toYaml .Values.vpa.freki.minAllowed | nindent 10 }}
         maxAllowed:
@@ -63,6 +65,7 @@ spec:
   resourcePolicy:
     containerPolicies:
       - containerName: nornir
+        controlledValues: RequestsOnly
         minAllowed:
           {{- toYaml .Values.vpa.nornir.minAllowed | nindent 10 }}
         maxAllowed:
@@ -85,6 +88,7 @@ spec:
   resourcePolicy:
     containerPolicies:
       - containerName: volva
+        controlledValues: RequestsOnly
         minAllowed:
           {{- toYaml .Values.vpa.volva.minAllowed | nindent 10 }}
         maxAllowed:

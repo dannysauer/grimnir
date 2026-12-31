@@ -123,7 +123,12 @@ freki:
   # reconnects during rolling updates.
   replicaCount: 1
 
-  resources: {}
+  # The limit leaves room to store the largest model Freki accepts, 128 MiB.
+  resources:
+    requests:
+      memory: 256Mi
+    limits:
+      memory: 1Gi
 
   service:
     type: ClusterIP
@@ -191,14 +196,14 @@ nornir:
   # a unique DAEMON_NAME (defaults to "nornir-${HOSTNAME}").
   replicaCount: 1
 
-  resources: {}
-  # resources:
-  #   requests:
-  #     cpu: 500m
-  #     memory: 512Mi
-  #   limits:
-  #     cpu: "4"
-  #     memory: 4Gi
+  # The limit leaves room for the largest job Nornir accepts. A lower one can
+  # kill a job that passes every check. Training uses up to 8 cores; add a CPU
+  # limit if it should leave more free.
+  resources:
+    requests:
+      memory: 256Mi
+    limits:
+      memory: 4Gi
 
   # Nornir has no inbound API — it only dials Freki. Metrics are exposed on
   # METRICS_PORT for ServiceMonitor scraping.
@@ -222,7 +227,13 @@ volva:
   # multiple writers would race on the single-row predictions cache.
   replicaCount: 1
 
-  resources: {}
+  # The limit leaves room to load the largest model while the previous one is
+  # still serving.
+  resources:
+    requests:
+      memory: 256Mi
+    limits:
+      memory: 2Gi
 
   service:
     type: ClusterIP
@@ -266,6 +277,8 @@ vpa:
   # "Recreate"— apply and recreate pods to right-size (mild disruption)
   # "Auto"    — apply and evict pods continuously (can disrupt SSE connections)
   updateMode: "Off"
+  # The autoscaler sets requests only. The memory limits on Freki, Nornir, and
+  # Völva are sized to the largest job or model, which recent usage doesn't show.
   geri:
     minAllowed:
       cpu: 50m
@@ -279,7 +292,7 @@ vpa:
       memory: 128Mi
     maxAllowed:
       cpu: "2"
-      memory: 512Mi
+      memory: 1Gi
   nornir:
     minAllowed:
       cpu: 100m
@@ -293,7 +306,7 @@ vpa:
       memory: 128Mi
     maxAllowed:
       cpu: "2"
-      memory: 1Gi
+      memory: 2Gi
 
 # ── Prometheus metrics ──────────────────────────────────────────────────────
 # Geri:   exposes /metrics on a dedicated port (geri.env.METRICS_PORT).

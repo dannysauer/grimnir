@@ -157,6 +157,7 @@ Common values:
 | `geri.service.annotations` | `{}` | Service annotations, commonly MetalLB and external-dns. |
 | `geri.env` | See `values.yaml` | Extra Geri environment variables such as `BATCH_SIZE`, `BATCH_TIMEOUT_MS`, `LOG_LEVEL`, and `METRICS_PORT`. |
 | `freki.replicaCount` | `1` | Freki replicas. Current prediction state is stored in Postgres. |
+| `freki.resources` | Requests 256Mi, limit 1Gi of memory | Leaves room to store the largest model Freki accepts. |
 | `freki.service.type` | `ClusterIP` | Freki service type. |
 | `freki.service.port` | `8000` | Freki HTTP port. |
 | `freki.ingress.enabled` | `false` | Create an Ingress for dashboard and API access. |
@@ -168,14 +169,16 @@ Common values:
 | `freki.allowedHosts` | `[]` | Extra host names Freki answers to, such as `grimnir.lan`. The chart already adds the Service's names and the ingress hosts, and IP addresses always work. `*.example.com` allows every name under that domain; `*` turns the check off. |
 | `freki.env` | See `values.yaml` | Extra Freki environment variables. Setting `ALLOWED_HOSTS` here replaces the computed list, including the Service name Völva and Nornir use. |
 | `nornir.replicaCount` | `1` | Nornir replicas. Job claims are race-safe. |
+| `nornir.resources` | Requests 256Mi, limit 4Gi of memory | Leaves room for the largest job Nornir accepts; a lower limit can get a valid job killed. |
 | `nornir.service.port` | `8001` | Nornir metrics service port. |
 | `nornir.env` | See `values.yaml` | Nornir polling, heartbeat, metrics, and logging variables. |
 | `volva.replicaCount` | `1` | Volva replicas. Keep at one writer for current predictions. |
+| `volva.resources` | Requests 256Mi, limit 2Gi of memory | Leaves room to load the largest model while the previous one still serves. |
 | `volva.service.port` | `8002` | Volva health and metrics service port. |
 | `volva.livenessProbe` | See `values.yaml` | Volva liveness probe timing. |
 | `volva.readinessProbe` | See `values.yaml` | Volva readiness probe timing. |
 | `volva.env` | See `values.yaml` | Volva model refresh, windowing, and logging variables. |
-| `vpa.enabled` | `false` | Create VPA resources for all workloads. |
+| `vpa.enabled` | `false` | Create VPA resources for all workloads. They set requests, never limits. |
 | `vpa.updateMode` | `Off` | VPA update mode. Start with `Off` for recommendations only. |
 | `prometheus.serviceMonitor.enabled` | `false` | Create ServiceMonitor resources. |
 | `prometheus.serviceMonitor.namespace` | `""` | ServiceMonitor namespace; defaults to release namespace. |
