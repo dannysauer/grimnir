@@ -21,8 +21,8 @@ jobs_completed = Counter(
 
 jobs_failed = Counter(
     "nornir_jobs_failed_total",
-    "Training jobs that raised an error during training or upload",
-    ["stage"],  # "fetch" | "train" | "upload" | "report"
+    "Training jobs that failed, or whose result was discarded, by stage",
+    ["stage"],  # "train" | "upload" | "report" | "claim_lost"
 )
 
 training_duration_seconds = Histogram(

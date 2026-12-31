@@ -108,9 +108,16 @@ async def _periodic_job_heartbeat(
     job_id: int,
     daemon_id: int,
     claim_token: str,
+    lost: asyncio.Event,
     stop: asyncio.Event,
 ) -> None:
-    """Ping Freki every JOB_HEARTBEAT_S while a job is training."""
+    """Ping Freki every JOB_HEARTBEAT_S while a job is training.
+
+    A ``409`` means the job is no longer this daemon's: it was cancelled, or
+    Freki's reaper failed it and queued a copy. That sets ``lost`` and ends
+    the heartbeats. Any other failure is logged, and the next beat tries
+    again.
+    """
     while not stop.is_set():
         try:
             await asyncio.wait_for(stop.wait(), timeout=JOB_HEARTBEAT_S)
@@ -119,6 +126,10 @@ async def _periodic_job_heartbeat(
             try:
                 await client.heartbeat_job(job_id, daemon_id, claim_token)
             except FrekiError as exc:
+                if exc.status == 409:
+                    log.warning("job.claim_lost", job_id=job_id, error=str(exc))
+                    lost.set()
+                    return
                 log.warning("job.heartbeat_failed", job_id=job_id, error=str(exc))
 
 
@@ -133,19 +144,42 @@ async def _register_daemon(client: FrekiClient) -> int:
     return daemon["id"]
 
 
+async def _register_until_ready(client: FrekiClient, stop: asyncio.Event) -> int | None:
+    """Register every POLL_INTERVAL_S until Freki answers, or until stopped.
+
+    Returns the daemon id, or None if ``stop`` was set first.
+    """
+    while not stop.is_set():
+        try:
+            return await _register_daemon(client)
+        except FrekiError as exc:
+            log.warning("daemon.registration_failed", error=str(exc))
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=POLL_INTERVAL_S)
+        except TimeoutError:
+            continue
+    return None
+
+
 async def _execute_job(client: FrekiClient, job: dict, daemon_id: int) -> None:
     """Run one claimed job to completion: train, upload, report."""
     job_id = job["id"]
     claim_token = job["claim_token"]
+    lost = asyncio.Event()
     stop_hb = asyncio.Event()
     hb_task = asyncio.create_task(
-        _periodic_job_heartbeat(client, job_id, daemon_id, claim_token, stop_hb)
+        _periodic_job_heartbeat(client, job_id, daemon_id, claim_token, lost, stop_hb)
     )
 
     try:
         try:
             model_bytes, metrics, feature_config = await run_job(client=client, job=job)
         except Exception as exc:
+            if lost.is_set():
+                # Freki would refuse the report; the job isn't ours any more.
+                jobs_failed.labels(stage="claim_lost").inc()
+                log.warning("job.training_failed_after_claim_lost", job_id=job_id, error=str(exc))
+                return
             log.error("job.training_failed", job_id=job_id, error=str(exc))
             jobs_failed.labels(stage="train").inc()
             try:
@@ -153,6 +187,23 @@ async def _execute_job(client: FrekiClient, job: dict, daemon_id: int) -> None:
             except FrekiError as report_exc:
                 jobs_failed.labels(stage="report").inc()
                 log.error("job.fail_report_failed", job_id=job_id, error=str(report_exc))
+            return
+
+        if not lost.is_set():
+            # A heartbeat is up to JOB_HEARTBEAT_S old; ask once more, so a
+            # cancel near the end of the fit is still seen.
+            try:
+                await client.heartbeat_job(job_id, daemon_id, claim_token)
+            except FrekiError as exc:
+                if exc.status == 409:
+                    lost.set()
+                else:
+                    log.warning("job.heartbeat_failed", job_id=job_id, error=str(exc))
+        if lost.is_set():
+            # The fit can't be interrupted, but its model mustn't be uploaded:
+            # the job was cancelled, or a copy of it is already queued.
+            jobs_failed.labels(stage="claim_lost").inc()
+            log.warning("job.result_discarded", job_id=job_id)
             return
 
         try:
@@ -269,19 +320,8 @@ async def main() -> None:
         ml_control_shared_secret=ML_CONTROL_SHARED_SECRET,
         model_upload_shared_secret=MODEL_UPLOAD_SHARED_SECRET,
     ) as client:
-        # Retry initial registration until Freki is reachable.
-        while not stop_event.is_set():
-            try:
-                daemon_id = await _register_daemon(client)
-                break
-            except (FrekiError, OSError) as exc:
-                log.warning("daemon.registration_failed", error=str(exc))
-                try:
-                    await asyncio.wait_for(stop_event.wait(), timeout=POLL_INTERVAL_S)
-                    return
-                except TimeoutError:
-                    continue
-        else:
+        daemon_id = await _register_until_ready(client, stop_event)
+        if daemon_id is None:
             return
 
         hb_task = asyncio.create_task(_daemon_heartbeat_loop(client, stop_event))
