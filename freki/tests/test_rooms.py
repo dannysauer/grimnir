@@ -98,3 +98,16 @@ async def test_update_room_floor_only_change_skips_label_rewrites() -> None:
     assert session.commits == 1
     assert session.nested_begins == 0
     assert len(session.execute_calls) == 2  # lookup + re-query only
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 65])
+def test_a_room_name_must_fit_a_prediction(name: str) -> None:
+    # Predictions and training jobs take room names up to 64 characters.
+    with pytest.raises(ValueError):
+        rooms.RoomCreate(name=name)
+    with pytest.raises(ValueError):
+        rooms.RoomUpdate(name=name)
+
+
+def test_a_64_character_room_name_is_accepted() -> None:
+    assert rooms.RoomCreate(name=" " + "x" * 64 + " ").name == "x" * 64

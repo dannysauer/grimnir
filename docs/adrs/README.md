@@ -24,3 +24,4 @@ written down, the record says so instead of guessing.
 | 2026-12-12 | [Require a client header on state-changing API requests](2026-12-12-require-client-header.md) | Accepted |
 | 2026-12-14 | [Deny framing by default, with an allowlist for embedding](2026-12-14-deny-framing-by-default.md) | Accepted |
 | 2026-12-15 | [Answer only to known host names, and always to IP addresses](2026-12-15-check-host-header.md) | Accepted |
+| 2026-12-16 | [Give each prediction an explicit state and an expiry](2026-12-16-prediction-state-and-expiry.md) | Accepted |

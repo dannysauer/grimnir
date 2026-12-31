@@ -52,3 +52,13 @@ that row and emits when it changes.
 This was the original implementation. Issue #28 showed that it made
 multi-replica Freki return stale or missing predictions depending on which
 replica served the request.
+
+## Corrections
+
+- 2026-12-16: Völva now also republishes an unchanged prediction every
+  `PUBLISH_INTERVAL_S` seconds, default 15, so the constraint above that it
+  writes only on change no longer holds. Writes are still infrequent. The
+  stream now emits on every write, and once more when the envelope goes
+  stale, rather than only when it changes. See
+  [Give each prediction an explicit state and an expiry](2026-12-16-prediction-state-and-expiry.md).
+  The decision is unchanged.

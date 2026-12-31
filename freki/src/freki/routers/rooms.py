@@ -30,6 +30,20 @@ router = APIRouter()
 log = structlog.get_logger(__name__)
 
 
+# A room name is also a prediction key and a training class, and those limit
+# it to this length, so a room can't be created that couldn't be predicted.
+MAX_ROOM_NAME_LENGTH = 64
+
+
+def _check_room_name(name: str) -> str:
+    name = name.strip()
+    if not name:
+        raise ValueError("name must not be empty")
+    if len(name) > MAX_ROOM_NAME_LENGTH:
+        raise ValueError(f"name must be at most {MAX_ROOM_NAME_LENGTH} characters")
+    return name
+
+
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
 
 
@@ -48,10 +62,7 @@ class RoomCreate(BaseModel):
     @field_validator("name")
     @classmethod
     def name_not_empty(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("name must not be empty")
-        return v
+        return _check_room_name(v)
 
 
 class RoomUpdate(BaseModel):
@@ -61,11 +72,7 @@ class RoomUpdate(BaseModel):
     @field_validator("name")
     @classmethod
     def name_not_empty(cls, v: str | None) -> str | None:
-        if v is not None:
-            v = v.strip()
-            if not v:
-                raise ValueError("name must not be empty")
-        return v
+        return None if v is None else _check_room_name(v)
 
 
 async def _rename_training_samples_label(
