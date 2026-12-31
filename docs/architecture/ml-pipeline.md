@@ -135,6 +135,20 @@ records its attempt number and the job it retries. A job on its
 a spec that crashes Nornir every time stops after `MAX_JOB_ATTEMPTS` runs
 instead of cycling forever.
 
+When a job heartbeat gets `409`, the job is no longer Nornir's: it was
+cancelled, or the reaper failed it. Nornir stops heartbeating it and discards
+the model instead of uploading it. It also sends one more heartbeat just
+before uploading, so a cancel near the end of the fit is seen. The fit itself
+runs to the end, because it can't be interrupted, and a cancel during the
+upload isn't seen ([#106](https://github.com/dannysauer/grimnir/issues/106)).
+
+Nornir keeps running when Freki is down or restarting. Reads and heartbeats
+are retried three times over about four seconds when the connection fails or
+Freki answers 502, 503, or 504, but not after a timeout. Listing, claiming,
+and heartbeats that still fail are tried again on the next loop. A failed
+upload fails the job. When completing or failing a job can't reach Freki,
+the job stays running until the reaper fails it and queues a copy.
+
 ## Inference
 
 Völva polls Freki for the active model, and downloads and swaps it in when the
