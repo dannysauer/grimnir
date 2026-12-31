@@ -73,3 +73,13 @@ upload path open in the meantime.
 Issue #29 is about pickle deserialization itself. A model format that can't
 execute code would remove the risk at its source, but nothing in the record
 shows it was evaluated.
+
+## Corrections
+
+- 2026-12-18: `PUT /api/predictions/current`, listed above as unguarded, now
+  needs `X-Grimnir-ML-Control-Secret` too, and Völva sends it
+  ([#86](https://github.com/dannysauer/grimnir/issues/86)). Nornir is no
+  longer the only caller of the guarded endpoints. Völva and Nornir share the
+  secret, so either can make the other's guarded writes, though a job's
+  heartbeat, complete, and fail calls still need its claim token. A separate
+  publish secret was not adopted. The decision is otherwise unchanged.
