@@ -38,6 +38,13 @@ spec:
               value: {{ printf "http://%s-freki:%d" (include "grimnir.fullname" .) (.Values.freki.service.port | int) | quote }}
             - name: PORT
               value: {{ .Values.volva.service.port | toString | quote }}
+            {{- if or .Values.mlControlAuth.existingSecret .Values.mlControlAuth.sharedSecret }}
+            - name: ML_CONTROL_SHARED_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "grimnir.mlControlSecretName" . }}
+                  key: {{ .Values.mlControlAuth.secretKey }}
+            {{- end }}
             {{- range $k, $v := .Values.volva.env }}
             - name: {{ $k }}
               value: {{ $v | quote }}
