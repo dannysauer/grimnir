@@ -24,10 +24,29 @@ from sqlalchemy.pool import NullPool
 
 
 @pytest.fixture(scope="session")
-def migrated_database_url(make_database: Callable[[], str]) -> str:
-    """One database per session with every bundled migration applied."""
+def migrated_database_url(
+    make_database: Callable[[], str], to_sync_dsn: Callable[[str], str]
+) -> str:
+    """One database per session with every bundled migration applied.
+
+    TimescaleDB runs a new database's retention policy as soon as it can. The
+    tests' samples have fixed dates, older than the policy keeps, so it could
+    delete them in the middle of a test. The background jobs are turned off.
+    """
+    import psycopg2  # imported here so tests without a database don't need it
+
     url = make_database()
     run_migrations(url)
+    conn = psycopg2.connect(to_sync_dsn(url))
+    try:
+        with conn, conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT alter_job(job_id, scheduled => false) "
+                "FROM timescaledb_information.jobs WHERE hypertable_name IS NOT NULL"
+            )
+            assert cursor.rowcount > 0, "the migrations should add background jobs"
+    finally:
+        conn.close()
     return url
 
 
