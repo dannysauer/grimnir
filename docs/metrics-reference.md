@@ -40,7 +40,7 @@ by default. Enable them with `prometheus.serviceMonitor.enabled` and
 | `nornir_jobs_claimed_total` | counter | none | Training jobs claimed. |
 | `nornir_jobs_completed_total` | counter | none | Training jobs finished successfully. |
 | `nornir_jobs_failed_total` | counter | `stage` (`train`, `upload`, `report`) | Training jobs that failed, by stage. A failure while fetching data counts as `train`. |
-| `nornir_training_duration_seconds` | histogram | none | Time spent fitting a model. |
+| `nornir_training_duration_seconds` | histogram | none | Time spent fitting the uploaded model. The held-out evaluation isn't included. |
 | `nornir_rows_fetched_per_job` | histogram | none | Training rows fetched per job. |
 | `nornir_queue_depth` | gauge | none | Queued jobs seen on the last poll. |
 
@@ -54,6 +54,7 @@ by default. Enable them with `prometheus.serviceMonitor.enabled` and
 | `volva_active_model_age_seconds` | gauge | none | Seconds since the loaded model was created in Freki, or `0` when none is loaded. |
 | `volva_active_model_id` | gauge | none | Id of the loaded model, or `0` when none is loaded. |
 | `volva_csi_rows_consumed_total` | counter | none | Rows read from the CSI stream. |
+| `volva_csi_rows_dropped_total` | counter | `reason` (`bad_row`, `other_layout`, `layout_change`, `gap`) | Rows left out of a prediction window: unusable, a layout the model wasn't trained on, or in a window cut short by a layout change or by the receiver going quiet for more than 60 seconds. |
 
 Völva mounts `prometheus-fastapi-instrumentator` as well, but excludes its
 only two handlers, `/health` and `/metrics`, from request metrics.

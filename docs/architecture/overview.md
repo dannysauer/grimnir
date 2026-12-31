@@ -140,6 +140,7 @@ them with a new one.
 - [Deny framing by default, with an allowlist for embedding](../adrs/2026-12-14-deny-framing-by-default.md)
 - [Answer only to known host names, and always to IP addresses](../adrs/2026-12-15-check-host-header.md)
 - [Give each prediction an explicit state and an expiry](../adrs/2026-12-16-prediction-state-and-expiry.md)
+- [Score models on held-out sessions, and upload one fitted on everything](../adrs/2026-12-16-score-models-on-held-out-sessions.md)
 
 ## Open questions
 

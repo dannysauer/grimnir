@@ -890,7 +890,7 @@
 
         <div class="field">
           <label>WINDOW SIZE (rows per sample, default 50)</label>
-          <input type="number" id="job-window" value="50" min="10" max="500">
+          <input type="number" id="job-window" value="50" min="2" max="1000">
         </div>
 
         <button class="btn" onclick="submitJob()">Queue Training Job</button>
@@ -1964,7 +1964,7 @@ function renderJobs(jobs) {
 
 async function submitJob() {
   const rooms = Array.from(selectedJobRooms);
-  if (!rooms.length) { toast('Select at least one room', 'warn'); return; }
+  if (rooms.length < 2) { toast('Select at least two rooms', 'warn'); return; }
   const startRaw = document.getElementById('job-start').value;
   const endRaw   = document.getElementById('job-end').value;
   if (!startRaw || !endRaw) { toast('Start and end required', 'warn'); return; }
@@ -1988,6 +1988,12 @@ async function submitJob() {
     if (!res.ok) {
       const txt = await res.text();
       let detail; try { detail = JSON.parse(txt).detail; } catch (_) { detail = txt || `HTTP ${res.status}`; }
+      // A validation error's detail is a list of {loc, msg}; show each field and message.
+      if (Array.isArray(detail)) {
+        detail = detail
+          .map(d => (Array.isArray(d.loc) ? `${d.loc.slice(1).join('.')}: ` : '') + d.msg)
+          .join('; ');
+      }
       toast(detail ?? `HTTP ${res.status}`, 'warn'); return;
     }
     toast(`job queued`, 'ok');
@@ -2024,7 +2030,8 @@ function renderModels(models) {
       month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
     });
     const acc = (m.metrics && typeof m.metrics.accuracy === 'number')
-      ? ` · acc ${(m.metrics.accuracy * 100).toFixed(1)}%` : '';
+      ? ` · acc ${(m.metrics.accuracy * 100).toFixed(1)}%`
+      : (m.metrics?.evaluation?.skipped ? ' · not evaluated' : '');
     const kb = m.size_bytes ? ` · ${(m.size_bytes / 1024).toFixed(0)} KB` : '';
     const pill = m.is_active
       ? '<span class="status-pill active">active</span>'

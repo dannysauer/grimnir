@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 import joblib
 import structlog
-from csi_models.features import FEATURE_VERSION, FeatureConfig
+from csi_models.features import FEATURE_VERSION, FeatureConfig, Layout
 
 log = structlog.get_logger(__name__)
 
@@ -36,6 +36,23 @@ class ActiveModel:
     feature_config: FeatureConfig
     classes: list[str]
     created_at: datetime
+    # The row layout the model was trained on, from its metrics, or None for a
+    # model that didn't record one.
+    layout: Layout | None = None
+
+
+def _trained_layout(metrics: Any) -> Layout | None:
+    """Read ``metrics.dataset.layout``, as Nornir records it."""
+    try:
+        raw = metrics["dataset"]["layout"]
+        layout = (
+            int(raw["bandwidth"]),
+            int(raw["amplitude_values"]),
+            int(raw["phase_values"]),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+    return layout
 
 
 async def fetch_active(client: httpx.AsyncClient) -> ActiveModel | None:
@@ -69,6 +86,7 @@ async def fetch_active(client: httpx.AsyncClient) -> ActiveModel | None:
         feature_config=fc,
         classes=sorted(clf.classes_.tolist()),
         created_at=datetime.fromisoformat(meta["created_at"]),
+        layout=_trained_layout(meta.get("metrics")),
     )
 
 
