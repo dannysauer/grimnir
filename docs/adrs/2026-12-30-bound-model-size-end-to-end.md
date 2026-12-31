@@ -154,3 +154,11 @@ constant is simpler.
 Freki would hold only a small piece at a time. PostgreSQL large objects would
 allow it, at the cost of a migration and separate cleanup of deleted models.
 Worth it if models ever outgrow 128 MiB.
+
+## Corrections
+
+- 2026-12-31: a cancelled job now stops, and a job has a time limit. Training
+  also runs in a separate process, so on Docker a job over the memory limit
+  fails with a message instead of taking Nornir down. See
+  [Train each job in its own process](2026-12-31-train-each-job-in-its-own-process.md).
+  The decision is unchanged.

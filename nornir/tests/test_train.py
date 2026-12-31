@@ -420,19 +420,6 @@ class _FakeClient:
         return _stream(self.rows)
 
 
-def _spy_on_to_thread(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Record what run_job hands to asyncio.to_thread."""
-    submitted: list[str] = []
-    real_to_thread = asyncio.to_thread
-
-    async def _spy(func: Any, /, *args: Any, **kwargs: Any) -> Any:
-        submitted.append(getattr(func, "__name__", repr(func)))
-        return await real_to_thread(func, *args, **kwargs)
-
-    monkeypatch.setattr(asyncio, "to_thread", _spy)
-    return submitted
-
-
 def _job(**spec: Any) -> dict[str, Any]:
     return {
         "id": 1,
@@ -448,21 +435,15 @@ def _job(**spec: Any) -> dict[str, Any]:
     }
 
 
-async def test_run_job_trains_and_serializes_via_offloaded_path(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_run_job_trains_and_serializes() -> None:
     rows: list[dict[str, Any]] = []
     for i, (label, level) in enumerate([("kitchen", 1), ("office", 9)] * 2):
         rows += _session(i * 120, label, level, 15)
     client = _FakeClient(rows)
-    # Reverting either offload to a direct call would starve the heartbeats
-    # (#60) and fail this.
-    submitted = _spy_on_to_thread(monkeypatch)
 
     model_bytes, metrics, feature_config = await train.run_job(client=client, job=_job())
 
     assert isinstance(model_bytes, bytes) and model_bytes
-    assert submitted == ["_fit_model", "_serialize"]
     assert client.calls[0]["rooms"] == ["kitchen", "office"]
     assert metrics["window_size"] == 5
     assert metrics["feature_version"] == FEATURE_VERSION
@@ -476,14 +457,11 @@ async def test_run_job_trains_and_serializes_via_offloaded_path(
     assert feature_config["version"] == FEATURE_VERSION
 
 
-async def test_run_job_counts_one_odd_width_row_and_still_trains(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_run_job_counts_one_odd_width_row_and_still_trains() -> None:
     rows: list[dict[str, Any]] = []
     for i, (label, level) in enumerate([("kitchen", 1), ("office", 9)] * 2):
         rows += _session(i * 120, label, level, 15)
     rows.insert(7, _row(0.65, "kitchen", 1, width=8))
-    _spy_on_to_thread(monkeypatch)
 
     _, metrics, _ = await train.run_job(client=_FakeClient(rows), job=_job())
 
@@ -499,11 +477,10 @@ async def test_run_job_fails_before_fitting_when_a_room_is_short(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rows = _session(0, "kitchen", 1, 50)
-    submitted = _spy_on_to_thread(monkeypatch)
+    monkeypatch.setattr(train, "_fit_model", lambda *_: pytest.fail("fitted anyway"))
 
     with pytest.raises(train.TrainingDataError, match="office has 0"):
         await train.run_job(client=_FakeClient(rows), job=_job())
-    assert submitted == []
 
 
 # Verifies GRM-049: Nornir never hands Freki a model it would refuse.

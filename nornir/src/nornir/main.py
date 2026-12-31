@@ -5,10 +5,11 @@ Startup sequence:
   1. Configure structlog (JSON).
   2. Start Prometheus HTTP server on ``METRICS_PORT``.
   3. Register with Freki via ``/api/training-daemons/heartbeat``.
-  4. Enter the claim-loop: poll queued jobs, race to claim, train, then
-     upload, which completes the job, or report a failure. Heartbeat the daemon row every
-     ``DAEMON_HEARTBEAT_S`` seconds and the job row every
-     ``JOB_HEARTBEAT_S`` seconds while a job is running.
+  4. Enter the claim-loop: poll queued jobs, race to claim, train in a
+     separate process, then upload, which completes the job, or report a
+     failure. Heartbeat the daemon row every ``DAEMON_HEARTBEAT_S`` seconds
+     and the job row every ``JOB_HEARTBEAT_S`` seconds while a job is running,
+     and stop training if the job is no longer ours.
 
 Environment variables:
   FREKI_URL                base URL for Freki (default http://freki:8000)
@@ -17,6 +18,7 @@ Environment variables:
   POLL_INTERVAL_S          how often to scan for queued jobs (default 10)
   DAEMON_HEARTBEAT_S       daemon-row heartbeat cadence (default 30)
   JOB_HEARTBEAT_S          job-row heartbeat cadence (default 15)
+  TRAINING_TIMEOUT_S       longest a job may train, fetching included (default 7200)
   METRICS_PORT             Prometheus port, 0 to disable (default 8001)
   LOG_LEVEL                debug | info | warning | error (default info)
   ML_CONTROL_SHARED_SECRET shared secret sent on daemon/job ML control writes
@@ -40,7 +42,7 @@ from prometheus_client import start_http_server
 
 from .freki_client import FrekiClient, FrekiError
 from .metrics import jobs_claimed, jobs_completed, jobs_failed, queue_depth
-from .train import run_job
+from .worker import ClaimLostError, run_job_in_process
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
@@ -50,6 +52,9 @@ DAEMON_HOST = os.environ.get("DAEMON_HOST", DAEMON_NAME)
 POLL_INTERVAL_S = float(os.environ.get("POLL_INTERVAL_S", "10"))
 DAEMON_HEARTBEAT_S = float(os.environ.get("DAEMON_HEARTBEAT_S", "30"))
 JOB_HEARTBEAT_S = float(os.environ.get("JOB_HEARTBEAT_S", "15"))
+TRAINING_TIMEOUT_S = float(os.environ.get("TRAINING_TIMEOUT_S", "7200"))
+if not 0 < TRAINING_TIMEOUT_S < float("inf"):
+    raise ValueError("TRAINING_TIMEOUT_S must be a finite number of seconds above 0")
 METRICS_PORT = int(os.environ.get("METRICS_PORT", "8001"))
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "info").upper()
 ML_CONTROL_SHARED_SECRET = os.environ.get("ML_CONTROL_SHARED_SECRET", "")
@@ -199,13 +204,15 @@ async def _execute_job(client: FrekiClient, job: dict, daemon_id: int) -> None:
 
     try:
         try:
-            model_bytes, metrics, feature_config = await run_job(client=client, job=job)
+            trained = await run_job_in_process(
+                freki_url=FREKI_URL, job=job, lost=lost, timeout_s=TRAINING_TIMEOUT_S
+            )
+        except ClaimLostError:
+            # Freki would refuse a report; the job isn't ours any more.
+            jobs_failed.labels(stage="claim_lost").inc()
+            log.warning("job.training_stopped", job_id=job_id)
+            return
         except Exception as exc:
-            if lost.is_set():
-                # Freki would refuse the report; the job isn't ours any more.
-                jobs_failed.labels(stage="claim_lost").inc()
-                log.warning("job.training_failed_after_claim_lost", job_id=job_id, error=str(exc))
-                return
             log.error("job.training_failed", job_id=job_id, error=str(exc))
             jobs_failed.labels(stage="train").inc()
             try:
@@ -226,8 +233,8 @@ async def _execute_job(client: FrekiClient, job: dict, daemon_id: int) -> None:
                 else:
                     log.warning("job.heartbeat_failed", job_id=job_id, error=str(exc))
         if lost.is_set():
-            # The fit can't be interrupted, but its model mustn't be uploaded:
-            # the job was cancelled, or a copy of it is already queued.
+            # Lost just as training finished. The job was cancelled, or a copy
+            # of it is already queued, so its model mustn't be uploaded.
             jobs_failed.labels(stage="claim_lost").inc()
             log.warning("job.result_discarded", job_id=job_id)
             return
@@ -236,9 +243,9 @@ async def _execute_job(client: FrekiClient, job: dict, daemon_id: int) -> None:
             # The upload completes the job in the same Freki transaction.
             uploaded = await client.upload_model(
                 name=f"job-{job_id}-{DAEMON_NAME}",
-                model_bytes=model_bytes,
-                metrics=metrics,
-                feature_config=feature_config,
+                model_bytes=trained.model_bytes,
+                metrics=trained.metrics,
+                feature_config=trained.feature_config,
                 training_job_id=job_id,
                 daemon_id=daemon_id,
                 claim_token=claim_token,
@@ -258,7 +265,7 @@ async def _execute_job(client: FrekiClient, job: dict, daemon_id: int) -> None:
             "job.done",
             job_id=job_id,
             model_id=uploaded["id"],
-            accuracy=metrics.get("accuracy"),
+            accuracy=trained.metrics.get("accuracy"),
         )
     finally:
         stop_hb.set()

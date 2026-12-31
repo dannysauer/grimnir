@@ -29,3 +29,4 @@ written down, the record says so instead of guessing.
 | 2026-12-18 | [Complete a training job with its model upload](2026-12-18-complete-jobs-with-the-model-upload.md) | Accepted |
 | 2026-12-18 | [Relabel samples in place, and let the latest-starting label win](2026-12-18-relabel-samples-in-place.md) | Accepted |
 | 2026-12-30 | [Bound a model's size at every step, and give each ML service a memory limit](2026-12-30-bound-model-size-end-to-end.md) | Accepted |
+| 2026-12-31 | [Train each job in its own process, with a time limit](2026-12-31-train-each-job-in-its-own-process.md) | Accepted |

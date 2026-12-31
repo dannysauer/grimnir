@@ -138,11 +138,19 @@ the original run of a job the reaper failed and queued again, gets `409`
 and leaves no model.
 
 When a job heartbeat gets `409`, the job is no longer Nornir's. Nornir stops
-heartbeating it and discards the model instead of uploading it. It also sends
-one more heartbeat just before uploading, so it can skip the upload when a
-cancel arrives near the end of the fit. The fit itself runs to the end,
-because it can't be interrupted. Bounding it is tracked in
-[#136](https://github.com/dannysauer/grimnir/issues/136).
+heartbeating it and stops training. It also sends one more heartbeat just
+before uploading, so it can skip the upload when a cancel arrives near the end
+of the fit.
+
+Each job fetches its data and trains in a process of its own, which Nornir
+kills to stop it. Nornir also stops and fails a job that has run for
+`TRAINING_TIMEOUT_S`, two hours by default
+([record](../adrs/2026-12-31-train-each-job-in-its-own-process.md)).
+
+If the process dies by itself, Nornir fails the job and says why, as far as it
+can tell. That covers a job the kernel kills for memory on Docker. Kubernetes
+usually kills the whole container instead, and the reaper queues the job again
+([memory limits](../deployment.md#memory-limits)).
 
 Nornir keeps running when Freki is down or restarting. Reads and heartbeats
 are retried three times over about four seconds when the connection fails or

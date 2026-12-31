@@ -96,6 +96,8 @@ services:
       POLL_INTERVAL_S:   "10"
       DAEMON_HEARTBEAT_S: "30"
       JOB_HEARTBEAT_S:   "15"
+      # Longest a job may train, in seconds, before Nornir stops and fails it.
+      TRAINING_TIMEOUT_S: "7200"
       LOG_LEVEL:         "info"
       MODEL_UPLOAD_SHARED_SECRET: ${MODEL_UPLOAD_SHARED_SECRET:-}
       ML_CONTROL_SHARED_SECRET: ${ML_CONTROL_SHARED_SECRET:-}

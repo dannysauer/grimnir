@@ -29,7 +29,6 @@ The training target is the ``label`` column (room name). Völva treats the
 
 from __future__ import annotations
 
-import asyncio
 import io
 import time
 import zlib
@@ -547,7 +546,8 @@ async def run_job(
     """Train one job end-to-end.
 
     Returns ``(model_bytes, metrics, feature_config_dict)``. Raises on any
-    failure, and the caller (main.py) reports the message to Freki.
+    failure. The daemon runs this in a separate process (worker.py) and reports
+    the message to Freki.
     """
     spec = JobSpec.model_validate(job["spec"])
     if spec.model_type != "random_forest":  # pragma: no cover — JobSpec allows only this
@@ -583,11 +583,9 @@ async def run_job(
     _check_dataset(data, spec.rooms, spec.min_windows_per_room)
     _check_budget(data, params)
 
-    # Fit and serialize are CPU-bound and synchronous; run them off the event
-    # loop so the daemon's job and daemon heartbeats keep flowing. A fit that
-    # blocked the loop past ORPHAN_TIMEOUT_S would let Freki's reaper mark the
-    # job orphaned and requeue it mid-train (#60).
-    clf, metrics = await asyncio.to_thread(_fit_model, data, params)
+    # This blocks the event loop, which is fine only because the job has a
+    # process to itself: the heartbeats run in the daemon's (#60).
+    clf, metrics = _fit_model(data, params)
     metrics.update(
         model_type=spec.model_type,
         window_size=params.window_size,
@@ -595,7 +593,7 @@ async def run_job(
         dataset=summary,
     )
 
-    model_bytes = await asyncio.to_thread(_serialize, clf)
+    model_bytes = _serialize(clf)
     if len(model_bytes) > MAX_MODEL_BYTES:
         raise TrainingDataError(
             f"model too large: {len(model_bytes) / 2**20:.0f} MiB serialized, over the "

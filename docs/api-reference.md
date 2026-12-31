@@ -159,8 +159,11 @@ memory. Nornir also fails a job:
 - Before fitting, when more than a quarter of the windows aren't in the most
   common row layout, or when the forest's worst-case size is over 512 MiB.
 - After fitting, when the serialized model is over 128 MiB.
+- At any point, once it has run for `TRAINING_TIMEOUT_S`, two hours by default,
+  or when its training process dies, such as when the kernel kills it for
+  memory.
 
-Each error names what to change.
+Each error says what went wrong and, when Nornir can tell, what to change.
 
 The spec model is `JobSpec` in `mimir/src/csi_models/training_spec.py`.
 
@@ -288,6 +291,7 @@ debugging API or stream behavior:
 | Freki | `ORPHAN_CHECK_INTERVAL_S` | `60` | Poll interval for the training-job orphan reaper. |
 | Freki | `ORPHAN_TIMEOUT_S` | `300` | Running-job heartbeat age before the reaper marks it failed. |
 | Freki | `MAX_JOB_ATTEMPTS` | `3` | Runs a training job gets before the reaper stops queuing copies of it. Values outside 1 to 100 are clamped, and a value that isn't an integer stops Freki at startup. |
+| Nornir | `TRAINING_TIMEOUT_S` | `7200` | Seconds a training job may run, fetching its data included, before Nornir stops and fails it. Must be above 0, or Nornir won't start. Set it in a Compose override file or in Helm's `nornir.env`. |
 | Freki | `CSI_STREAM_INTERVAL_MS` | `200` | Poll interval for `/api/csi-stream`; values below 50 ms are clamped to 50 ms. |
 | Freki | `CSI_STREAM_MAX_BATCH` | `200` | Most CSI rows a stream poll sends; values below 1 are raised to 1. When more arrived since the last poll, the oldest are skipped, so a stream never reads more than one batch behind the database. The default with a 200 ms interval passes 1000 rows a second. |
 | Geri | `ACK_INTERVAL_S` | `5` | Minimum seconds between UDP ACKs sent to the same Muninn sender address. |

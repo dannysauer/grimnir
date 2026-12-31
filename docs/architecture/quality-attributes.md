@@ -67,6 +67,7 @@ what to measure.
 | GRM-044 | Nornir MUST score a model only on whole sessions it didn't train on, keeping at least one session of each room in training, and MUST skip the score when a room has only one session. | `nornir/tests/test_train.py` |
 | GRM-049 | Nornir MUST NOT upload, Freki MUST NOT store, and Völva MUST NOT download a serialized model over 128 MiB. | `nornir/tests/test_train.py`, `freki/tests/test_model_upload_route.py`, `freki/tests/integration/test_models_db.py`, `volva/tests/test_model_loader.py` |
 | GRM-050 | Nornir MUST fail a job when more than a quarter of its windows aren't in the most common row layout. | `nornir/tests/test_train.py` |
+| GRM-051 | Nornir MUST stop training a job when a job heartbeat gets `409`, and MUST stop and fail a job that has run for `TRAINING_TIMEOUT_S`. | `nornir/tests/test_worker.py` |
 
 ## Security
 

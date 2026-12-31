@@ -39,9 +39,9 @@ by default. Enable them with `prometheus.serviceMonitor.enabled` and
 | --- | --- | --- | --- |
 | `nornir_jobs_claimed_total` | counter | none | Training jobs claimed. |
 | `nornir_jobs_completed_total` | counter | none | Training jobs finished successfully. |
-| `nornir_jobs_failed_total` | counter | `stage` (`train`, `upload`, `report`, `claim_lost`) | Training jobs that failed, by stage. A failure while fetching data counts as `train`. `claim_lost` counts jobs whose result was discarded because a job heartbeat, the model upload, or the failure report after a failed upload got `409`: the job was cancelled, or Freki's reaper had failed it and queued a copy. An upload with no response followed by a `409` counts nothing, because Freki may have stored the model. `report` counts failure reports Freki didn't accept, such as no response or a `5xx`; such a job also counts under `upload` or `train`. After a failed upload, a report refused with `409` counts as `claim_lost` instead. |
-| `nornir_training_duration_seconds` | histogram | none | Time spent fitting the uploaded model. The held-out evaluation isn't included. |
-| `nornir_rows_fetched_per_job` | histogram | none | Training rows fetched per job. |
+| `nornir_jobs_failed_total` | counter | `stage` (`train`, `upload`, `report`, `claim_lost`) | Training jobs that failed, by stage. A failure while fetching data, a job over `TRAINING_TIMEOUT_S`, and a training process that dies all count as `train`. `claim_lost` counts jobs stopped, or whose result was discarded, because a job heartbeat, the model upload, or the failure report after a failed upload got `409`: the job was cancelled, or Freki's reaper had failed it and queued a copy. An upload with no response followed by a `409` counts nothing, because Freki may have stored the model. `report` counts failure reports Freki didn't accept, such as no response or a `5xx`; such a job also counts under `upload` or `train`. After a failed upload, a report refused with `409` counts as `claim_lost` instead. |
+| `nornir_training_duration_seconds` | histogram | none | Time spent fitting the uploaded model. The held-out evaluation isn't included. Not counted when Nornir stops the job, or its process dies, before it reports back. |
+| `nornir_rows_fetched_per_job` | histogram | none | Training rows fetched per job. Not counted when Nornir stops the job, or its process dies, before it reports back. |
 | `nornir_queue_depth` | gauge | none | Queued jobs seen on the last poll. |
 
 ## Völva
