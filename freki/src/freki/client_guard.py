@@ -18,15 +18,16 @@ from typing import Any
 from csi_models.client_header import CLIENT_HEADER
 from fastapi import FastAPI
 from starlette.datastructures import Headers
-from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+
+from .errors import error_response
 
 # Methods that must not change state. Every other method needs the header, so a
 # new method can't slip past by being left off a list.
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-def _route_path(scope: Scope) -> str:
+def route_path(scope: Scope) -> str:
     """Return the path the router matches, without any ``root_path`` prefix."""
     path: str = scope["path"]
     root_path: str = scope.get("root_path", "")
@@ -49,10 +50,12 @@ class ClientHeaderMiddleware:
         if (
             scope["type"] == "http"
             and scope["method"].upper() not in _SAFE_METHODS
-            and _route_path(scope).startswith("/api/")
+            and route_path(scope).startswith("/api/")
             and not Headers(scope=scope).get(CLIENT_HEADER, "").strip()
         ):
-            response = JSONResponse({"detail": f"{CLIENT_HEADER} header required"}, status_code=403)
+            response = error_response(
+                403, f"{CLIENT_HEADER} header required", "client_header_required"
+            )
             await response(scope, receive, send)
             return
         await self.app(scope, receive, send)

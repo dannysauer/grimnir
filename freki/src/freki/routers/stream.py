@@ -17,14 +17,18 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 
+import structlog
 from csi_models import Receiver, ReceiverHeartbeat, get_session_factory
 from fastapi import APIRouter
-from fastapi.responses import StreamingResponse
 from sqlalchemy import select, text
 
 from ..metrics import sse_connections_active
+from ..sse import EventStream, finish_query
 
 router = APIRouter()
+log = structlog.get_logger(__name__)
+
+_SNAPSHOT_FAILED = {"detail": "Receiver status is unavailable", "code": "internal_error"}
 
 POLL_INTERVAL_S = 1.0
 WINDOW_S = 30  # look back this many seconds for recent RSSI stats
@@ -95,10 +99,11 @@ async def _event_generator():
     try:
         while True:
             try:
-                payload = await _fetch_snapshot()
+                payload = await finish_query(_fetch_snapshot())
                 yield f"data: {json.dumps(payload)}\n\n"
-            except Exception as exc:
-                yield f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
+            except Exception:
+                log.exception("stream.snapshot_failed")
+                yield f"event: error\ndata: {json.dumps(_SNAPSHOT_FAILED)}\n\n"
             await asyncio.sleep(POLL_INTERVAL_S)
     except asyncio.CancelledError:
         pass
@@ -108,11 +113,4 @@ async def _event_generator():
 
 @router.get("/stream")
 async def stream():
-    return StreamingResponse(
-        _event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    return EventStream("/api/stream", _event_generator())

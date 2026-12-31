@@ -40,6 +40,7 @@ what to measure.
 
 | ID | Requirement | Verified by |
 | --- | --- | --- |
+| GRM-052 | Freki MUST answer a request that holds a value it can't store with a `4xx`, in a JSON body with a `code`. | `freki/tests/integration/test_bad_input_db.py` |
 | GRM-010 | Applying migrations to a database that's already current MUST change nothing. | `mimir/tests/test_migrate.py` |
 | GRM-011 | A service MUST refuse to start when an applied migration's recorded checksum differs from the bundled file. | `mimir/tests/test_migrate.py` |
 | GRM-012 | Labeled CSI in `training_samples` MUST NOT be removed by a retention policy. | unverified |
@@ -81,6 +82,8 @@ what to measure.
 | GRM-035 | Freki MUST reject an `/api/` request other than GET, HEAD, or OPTIONS that has no `X-Grimnir-Client` header, or a blank one. | `freki/tests/test_client_guard.py` |
 | GRM-036 | Unless `FRAME_ANCESTORS` names sites allowed to frame it, every Freki response other than an unhandled-exception 500 MUST tell browsers not to show it in a frame. | `freki/tests/test_frame_guard.py`, `freki/tests/test_app_guard.py` |
 | GRM-037 | Unless `ALLOWED_HOSTS` contains `*`, Freki MUST answer with 400 a request whose `Host` is not an IP address, `localhost`, or a name `ALLOWED_HOSTS` allows. | `freki/tests/test_host_guard.py` |
+| GRM-053 | Freki MUST refuse a request body over 64 KiB, other than a model upload, without reading the rest of it, and one Freki process MUST refuse a stream on an endpoint that already has 32 open. | `freki/tests/test_errors.py` |
+| GRM-054 | A client that leaves a Freki event stream MUST NOT leave a database connection open outside the pool. | `freki/tests/integration/test_stream_disconnect_db.py` |
 
 ## Operability
 

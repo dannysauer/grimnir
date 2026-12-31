@@ -19,6 +19,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from csi_models import CsiSample, Receiver, ReceiverHeartbeat
+from csi_models.fields import RowId
 from fastapi import APIRouter, Query
 from sqlalchemy import select, text
 
@@ -30,7 +31,7 @@ router = APIRouter()
 @router.get("/variance")
 async def get_variance(
     session: SessionDep,
-    receiver_id: int = Query(...),
+    receiver_id: RowId,
     minutes: int = Query(default=60, ge=1, le=1440),
 ):
     """
@@ -92,7 +93,7 @@ async def get_variance(
 @router.get("/snapshot")
 async def get_snapshot(
     session: SessionDep,
-    receiver_id: int = Query(...),
+    receiver_id: RowId,
     limit: int = Query(default=1, ge=1, le=50),
 ):
     """Most recent CSI samples for a receiver — used for the amplitude heatmap."""

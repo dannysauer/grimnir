@@ -24,6 +24,8 @@ def init_engine(database_url: str) -> AsyncEngine:
         database_url,
         future=True,
         pool_pre_ping=True,
+        # A logged database error would otherwise include claim tokens.
+        hide_parameters=True,
     )
     _session_factory = create_session_factory(_engine)
     return _engine

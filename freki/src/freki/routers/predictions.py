@@ -28,18 +28,19 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, Literal, Self
+from typing import Any, Literal, Self
 
 from csi_models import CurrentPrediction, get_session_factory
+from csi_models.fields import RoomName, RowId, Timestamp
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from sqlalchemy import Select, func, select
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import Row, Select, func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..db import SessionDep
 from ..ml_auth import require_ml_control_secret
-from .rooms import MAX_ROOM_NAME_LENGTH
+from ..sse import EventStream, finish_query
 
 router = APIRouter()
 
@@ -60,9 +61,6 @@ PredictionState = Literal["occupied", "empty", "unknown"]
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
 
 
-RoomName = Annotated[str, StringConstraints(min_length=1, max_length=MAX_ROOM_NAME_LENGTH)]
-
-
 class RoomPrediction(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -80,8 +78,8 @@ class PredictionUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    timestamp: datetime
-    model_id: int | None
+    timestamp: Timestamp
+    model_id: RowId | None
     state: PredictionState
     rooms: dict[RoomName, RoomPrediction] = Field(max_length=MAX_ROOMS)
     ttl_seconds: int = Field(ge=1, le=MAX_TTL_S)
@@ -191,11 +189,14 @@ async def get_current(session: SessionDep):
 
 @router.get("/stream")
 async def stream_predictions():
-    return StreamingResponse(
-        _event_generator(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return EventStream("/api/predictions/stream", _event_generator())
+
+
+async def _read_current(
+    factory: async_sessionmaker[AsyncSession],
+) -> Row[tuple[Any, datetime, datetime]] | None:
+    async with factory() as session:
+        return (await session.execute(_select_current())).one_or_none()
 
 
 async def _event_generator():
@@ -204,8 +205,7 @@ async def _event_generator():
     last_keepalive_at = datetime.now(tz=UTC)
     try:
         while True:
-            async with factory() as session:
-                row = (await session.execute(_select_current())).one_or_none()
+            row = await finish_query(_read_current(factory))
 
             if row is not None:
                 snapshot = _snapshot(row.payload, row.updated_at, row.now)

@@ -30,8 +30,9 @@ from datetime import UTC, datetime
 import structlog
 from csi_models import CsiSample, get_session_factory
 from fastapi import APIRouter
-from fastapi.responses import StreamingResponse
 from sqlalchemy import select, tuple_
+
+from ..sse import EventStream, finish_query
 
 router = APIRouter()
 log = structlog.get_logger(__name__)
@@ -125,7 +126,7 @@ async def _event_generator():
 
     # Start at the current tail so we don't replay history on connect. On an
     # empty table that's the start of time, so the first rows aren't missed.
-    cursor = await _latest_cursor()
+    cursor = await finish_query(_latest_cursor())
     loop = asyncio.get_event_loop()
     last_emit = loop.time()
     last_skip_log = float("-inf")
@@ -133,7 +134,7 @@ async def _event_generator():
 
     try:
         while True:
-            rows, skipped = await _newest_after(cursor)
+            rows, skipped = await finish_query(_newest_after(cursor))
             if skipped:
                 # More than a batch arrived, and the older rows are dropped.
                 # The first skip is logged at once, then at most once a
@@ -164,8 +165,4 @@ async def _event_generator():
 
 @router.get("")
 async def csi_stream():
-    return StreamingResponse(
-        _event_generator(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return EventStream("/api/csi-stream", _event_generator())

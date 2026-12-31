@@ -42,7 +42,9 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from .body_limit import BodyLimitMiddleware
 from .client_guard import ClientHeaderMiddleware, declare_client_header_in_openapi
+from .errors import ErrorBody, install_error_handlers
 from .frame_guard import FrameGuardMiddleware, validate_frame_ancestors
 from .host_guard import HostGuardMiddleware, parse_allowed_hosts
 from .orphan_reaper import reaper_loop
@@ -131,9 +133,12 @@ app = FastAPI(
     title="CSI Localization API",
     version="0.1.0",
     lifespan=lifespan,
+    responses={"default": {"model": ErrorBody, "description": "Any error"}},
     # Keep the client header entered through /docs' Authorize button across reloads.
     swagger_ui_parameters={"persistAuthorization": True},
 )
+install_error_handlers(app)
+app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(ClientHeaderMiddleware)
 # Each middleware added wraps the ones before it. The host guard runs before
 # the client guard, and the frame guard wraps both so their errors get its
@@ -168,9 +173,17 @@ async def health():
     return {"status": "ok"}
 
 
+class _Frontend(StaticFiles):
+    """The dashboard's files. A path no file could have is not found, not an error."""
+
+    def lookup_path(self, path: str) -> tuple[str, os.stat_result | None]:
+        """Find a file, treating a null character as a miss."""
+        return ("", None) if "\x00" in path else super().lookup_path(path)
+
+
 _frontend = pathlib.Path(FRONTEND_DIR)
 if _frontend.exists():
-    app.mount("/", StaticFiles(directory=str(_frontend), html=True), name="frontend")
+    app.mount("/", _Frontend(directory=str(_frontend), html=True), name="frontend")
 
 
 def run() -> None:

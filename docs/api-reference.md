@@ -69,6 +69,48 @@ example above needs `freki.example.com` in `ALLOWED_HOSTS`, or Freki's IP
 address in the URL. See
 [Answer only to known host names](adrs/2026-12-15-check-host-header.md).
 
+## Errors
+
+Every error response from an `/api/` endpoint is a JSON object with two keys:
+
+```json
+{"detail": "Room 'attic' does not exist — add it via manage rooms first", "code": "unknown_room"}
+```
+
+`detail` is for people, and its wording can change. `code` is for programs, and
+keeps its meaning.
+
+| Status | `code` | Meaning |
+|--------|--------|---------|
+| 400 | `bad_request` | The body can't be read: it isn't valid UTF-8, it's nested too deeply, or it isn't a valid form. |
+| 401 | `unauthorized` | A shared secret is missing or wrong. |
+| 403 | `client_header_required` | The [client header](#client-header) is missing. |
+| 404 | `not_found` | No such path or object. |
+| 405 | `method_not_allowed` | The path doesn't take this method. |
+| 409 | `conflict` | The request doesn't fit the current state, such as claiming a job that's already running or doesn't exist. |
+| 411 | `length_required` | A model upload has no `Content-Length`. |
+| 413 | `too_large` | The body is over 64 KiB, or over the limit for a [model](#models). |
+| 415 | `unsupported_media_type` | A model upload isn't `multipart/form-data`. |
+| 422 | `validation_failed` | The JSON has a syntax error, a field is missing, or a value or combination of values isn't allowed. `detail` is usually a list of up to 20 objects with `type`, `loc`, and `msg`, and sometimes a string. |
+| 422 | `unknown_room` | A label or training job names a room that doesn't exist. |
+| 422 | `invalid_cursor` | A training-data cursor didn't come from Freki. |
+| 422 | `invalid_value` | PostgreSQL can't store a value. |
+| 500 | `internal_error` | A bug in Freki, or the database can't be reached. |
+| 503 | `busy` | Something else is using what the request needs, or the work didn't finish in time. Try again. |
+| 503 | `too_many_streams` | The endpoint already has 32 open streams. Try again after `Retry-After` seconds. |
+
+The [host check](#host-check) answers in plain text. Once `/api/stream` is open,
+it reports a failure as an `error` event that holds the same two keys.
+
+These rules apply to what a client sends:
+
+- A time needs a time zone and a year from 1970 to 2999.
+- An ID is from 1 to 2147483647.
+- Text can't contain a null character or invalid Unicode, except a failed job's
+  `error`, which Freki cleans instead.
+
+See [Refuse bad input with stable error codes](adrs/2026-12-31-refuse-bad-input-with-stable-error-codes.md).
+
 ## Service Endpoints
 
 | Method | Path | Auth | Description |
@@ -86,7 +128,8 @@ address in the URL. See
 | GET | `/api/history/variance` | `receiver_id` required, `minutes` optional, 1 to 1440, default 60 | Returns per-minute RSSI variance. Falls back to raw samples if the continuous aggregate is still sparse. |
 | GET | `/api/history/snapshot` | `receiver_id` required, `limit` optional, 1 to 50, default 1 | Returns recent raw CSI samples for heatmap rendering. |
 
-SSE endpoints use `text/event-stream`, disable proxy buffering with
+Each Freki process allows 32 open streams on each SSE endpoint, and answers
+`503` to any more. The endpoints use `text/event-stream`, disable proxy buffering with
 `X-Accel-Buffering: no`, and send keepalive comments when idle where implemented.
 
 ## Rooms and Labels
@@ -94,10 +137,10 @@ SSE endpoints use `text/event-stream`, disable proxy buffering with
 | Method | Path | Query or body | Description |
 |--------|------|---------------|-------------|
 | GET | `/api/rooms` | None | Lists rooms ordered by floor and name. |
-| POST | `/api/rooms` | JSON `{"name": string, "floor": integer}` | Creates a room. The name is 1 to 64 characters after trimming, because predictions and training jobs accept no longer room name. Returns `409` when the room already exists. |
-| PATCH | `/api/rooms/{room_name}` | JSON with optional `name` and `floor` | Updates room metadata. A new name has the same 1 to 64 character limit as on create. A name change atomically cascades to labels and rewrites the stored label on `csi_samples` and `training_samples`, so historical and training data follow the room. The rename takes the label-change lock first, and the label rewrite runs under bounded lock and statement timeouts; if another label or room change holds the lock, or the rewrite can't finish, the rename rolls back and returns `503` so it can be retried. |
+| POST | `/api/rooms` | JSON `{"name": string, "floor": integer}`, with `floor` from -32768 to 32767, default 0 | Creates a room. The name is 1 to 64 characters after trimming, because predictions and training jobs accept no longer room name. Returns `409` when the room already exists. |
+| PATCH | `/api/rooms/{room_name}` | JSON with optional `name` and `floor`, within the limits for `POST` | Updates room metadata. A new name has the same 1 to 64 character limit as on create. A name change atomically cascades to labels and rewrites the stored label on `csi_samples` and `training_samples`, so historical and training data follow the room. The rename takes the label-change lock first, and the label rewrite runs under bounded lock and statement timeouts; if another label or room change holds the lock, or the rewrite can't finish, the rename rolls back and returns `503` so it can be retried. |
 | DELETE | `/api/rooms/{room_name}` | None | Deletes a room. Returns `409` when labels still reference it. |
-| GET | `/api/labels` | `minutes` optional, default 120 | Lists labels whose end time is within the requested window. |
+| GET | `/api/labels` | `minutes` optional, 1 to 5270400 (ten years), default 120 | Lists labels whose end time is within the requested window. |
 | POST | `/api/labels` | JSON `time_start` and `time_end` with a time zone, `time_end` after `time_start` and at most 24 hours later, `room`, `occupants` an integer from 0 to 100 (default 1), optional `notes` up to 1000 characters | Creates a label and relabels its range in CSI samples and training samples in the background, best effort. Returns `422` for an unknown room. |
 | PATCH | `/api/labels/{label_id}` | JSON with any of `room`, `occupants`, and `notes`; `notes` may be `null`, `room` and `occupants` may not, and the POST bounds apply | Changes a label without deleting any sample row. A room change relabels the range's CSI samples in the same transaction, then relabels its training samples in place, best effort. The time range can't change, and an unknown field returns `422`. Returns `404` for an unknown label, `422` for an unknown room, and `503` if another label change holds the label lock or the relabel can't finish in time. |
 | DELETE | `/api/labels/{label_id}` | None | Deletes a label and relabels its range's CSI samples from the labels that remain, in one bounded transaction. Training samples are then relabeled in place, best effort, and only rows no label covers are deleted. Returns `404` for an unknown label, and `503`, which can be retried, if another label change holds the label lock or the CSI relabel can't finish in time. |
@@ -114,15 +157,15 @@ for a training job.
 
 | Method | Path | Query or body | Description |
 |--------|------|---------------|-------------|
-| GET | `/api/training-data` | `time_start`, `time_end`, `rooms`, optional `cursor`, optional `page_size` 1 to 5000 | Cursor-paginated labeled CSI export. `rooms` is a comma-separated list with 1 to 32 entries. |
+| GET | `/api/training-data` | `time_start` and `time_end` with a time zone, `rooms`, optional `cursor`, optional `page_size` 1 to 5000 | Cursor-paginated labeled CSI export. `rooms` is a comma-separated list with 1 to 32 entries. |
 | GET | `/api/training-daemons` | None | Lists registered training daemons. |
-| POST | `/api/training-daemons/heartbeat` | JSON `name`, `host`, optional `ip_address`, optional `capabilities` | Upserts a daemon row and updates `last_seen`. Requires ML control secret when configured. |
+| POST | `/api/training-daemons/heartbeat` | JSON `name` and `host` of 1 to 255 characters, optional `ip_address` (one IPv4 or IPv6 address, not a network), optional `capabilities` object of at most 8192 characters of JSON, nested at most 32 levels | Upserts a daemon row and updates `last_seen`. Requires ML control secret when configured. |
 | GET | `/api/training-jobs` | Optional `status`, optional `limit`, default 50, max 500 | Lists training jobs. |
 | POST | `/api/training-jobs` | JSON object with a `spec` object, described below | Enqueues a job. Returns `422` for an invalid spec or an unknown room. |
 | POST | `/api/training-jobs/{job_id}/claim` | JSON `{"daemon_id": integer}` | Claims a queued job with a race-free conditional update. Requires ML control secret when configured. |
-| POST | `/api/training-jobs/{job_id}/heartbeat` | JSON `daemon_id`, `claim_token` | Updates heartbeat for the owning daemon and claim token. |
+| POST | `/api/training-jobs/{job_id}/heartbeat` | JSON `daemon_id`, `claim_token` (16 to 255 characters) | Updates heartbeat for the owning daemon and claim token. |
 | POST | `/api/training-jobs/{job_id}/complete` | JSON `daemon_id`, `claim_token` | Marks the owned running job complete and clears the claim token, without a model. Nornir completes a job by uploading its model instead. |
-| POST | `/api/training-jobs/{job_id}/fail` | JSON `daemon_id`, `claim_token`, `error` | Marks the owned running job failed and clears the claim token. |
+| POST | `/api/training-jobs/{job_id}/fail` | JSON `daemon_id`, `claim_token`, `error` | Marks the owned running job failed and clears the claim token. Null characters are removed from `error`, and one over 4000 characters is cut. |
 | POST | `/api/training-jobs/{job_id}/cancel` | None | Cancels a queued or running job. |
 
 Training jobs use these statuses: `queued`, `running`, `failed`, `complete`,
@@ -194,7 +237,7 @@ the same environment variable is configured for the daemon.
 | GET | `/api/models` | Optional `limit`, default 50, max 500 | Lists model metadata without loading model bytes. |
 | GET | `/api/models/active` | None | Returns active model metadata or `404` when no model is active. |
 | GET | `/api/models/{model_id}/data` | None | Downloads the raw serialized model bytes as `application/octet-stream`. |
-| POST | `/api/models` | `multipart/form-data`: `name`, `metrics` JSON string, `feature_config` JSON string, optional `training_job_id` with its `daemon_id` and `claim_token` (16 to 255 characters), `model_data` file | Uploads a trained model. Validates the JSON, and stores `feature_config` as parsed, with defaults filled in. With `training_job_id`, it also completes the job in the same transaction, and needs the ML control secret when configured. Returns `409` and stores nothing when the job isn't running under that daemon and claim token, and `422` when `daemon_id` or `claim_token` is missing, or sent without `training_job_id`. Returns `413` when `model_data` is over 128 MiB, `411` when the request has no `Content-Length`, `415` when it isn't `multipart/form-data`, and `400` when it has more than eight fields besides `model_data`. Freki stores one upload at a time. Another waits up to 15 seconds for its turn, then gets `503`. |
+| POST | `/api/models` | `multipart/form-data`: `name` of 1 to 255 characters, `metrics` JSON string, `feature_config` JSON string of at most 4096 characters, optional `training_job_id` with its `daemon_id` and `claim_token` (16 to 255 characters), `model_data` file | Uploads a trained model. Validates the JSON, and stores `feature_config` as parsed, with defaults filled in. With `training_job_id`, it also completes the job in the same transaction, and needs the ML control secret when configured. Returns `409` and stores nothing when the job isn't running under that daemon and claim token, and `422` when `daemon_id` or `claim_token` is missing, or sent without `training_job_id`. Returns `413` when `model_data` is over 128 MiB, `411` when the request has no `Content-Length`, `415` when it isn't `multipart/form-data`, and `400` when it has more than eight fields besides `model_data`. Freki stores one upload at a time. Another waits up to 15 seconds for its turn, then gets `503`. |
 | POST | `/api/models/{model_id}/activate` | None | Atomically marks one model active and clears the previous active model. Returns `503` if another activation holds the lock for more than a few seconds. |
 
 ## Predictions

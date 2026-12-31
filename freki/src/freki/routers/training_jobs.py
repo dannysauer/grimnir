@@ -19,18 +19,22 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from csi_models import Room, TrainingDaemon, TrainingJob
+from csi_models.fields import STORABLE, RowId
 from csi_models.training_spec import JobSpec
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 
 from ..db import SessionDep
+from ..errors import ApiError
 from ..ml_auth import require_ml_control_secret
 
 router = APIRouter()
+
+MAX_ERROR_LENGTH = 4000
 
 JobStatus = Literal["queued", "running", "failed", "complete", "cancelled"]
 
@@ -67,16 +71,23 @@ class ClaimedJobOut(JobOut):
 
 
 class ClaimBody(BaseModel):
-    daemon_id: int
+    daemon_id: RowId
 
 
 class JobControlBody(BaseModel):
-    daemon_id: int
-    claim_token: str = Field(min_length=16, max_length=255)
+    daemon_id: RowId
+    claim_token: Annotated[str, Field(min_length=16, max_length=255), STORABLE]
+
+
+def _loggable(error: str) -> str:
+    """Make an error message fit to store. Refusing it would lose the report."""
+    return error.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")[:MAX_ERROR_LENGTH]
 
 
 class FailBody(JobControlBody):
-    error: str
+    """A failed job's report. A long ``error`` is cut, not refused."""
+
+    error: Annotated[str, AfterValidator(_loggable)]
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -89,10 +100,7 @@ async def create_job(body: JobCreate, session: SessionDep):
     known_names = {row[0] for row in known.all()}
     unknown = [r for r in body.spec.rooms if r not in known_names]
     if unknown:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Unknown room(s): {', '.join(sorted(unknown))}",
-        )
+        raise ApiError(422, "unknown_room", f"Unknown room(s): {', '.join(sorted(unknown))}")
 
     job = TrainingJob(spec=body.spec.model_dump(mode="json"))
     session.add(job)
@@ -113,7 +121,7 @@ async def list_jobs(session: SessionDep, status: JobStatus | None = None, limit:
 
 @router.post("/{job_id}/claim", response_model=ClaimedJobOut)
 async def claim_job(
-    job_id: int,
+    job_id: RowId,
     body: ClaimBody,
     session: SessionDep,
     _: None = Depends(require_ml_control_secret),
@@ -150,7 +158,7 @@ async def claim_job(
 
 @router.post("/{job_id}/heartbeat", response_model=JobOut)
 async def heartbeat_job(
-    job_id: int,
+    job_id: RowId,
     body: JobControlBody,
     session: SessionDep,
     _: None = Depends(require_ml_control_secret),
@@ -177,7 +185,7 @@ async def heartbeat_job(
 
 @router.post("/{job_id}/complete", response_model=JobOut)
 async def complete_job(
-    job_id: int,
+    job_id: RowId,
     body: JobControlBody,
     session: SessionDep,
     _: None = Depends(require_ml_control_secret),
@@ -204,7 +212,7 @@ async def complete_job(
 
 @router.post("/{job_id}/fail", response_model=JobOut)
 async def fail_job(
-    job_id: int,
+    job_id: RowId,
     body: FailBody,
     session: SessionDep,
     _: None = Depends(require_ml_control_secret),
@@ -235,7 +243,7 @@ async def fail_job(
 
 
 @router.post("/{job_id}/cancel", response_model=JobOut)
-async def cancel_job(job_id: int, session: SessionDep):
+async def cancel_job(job_id: RowId, session: SessionDep):
     stmt = (
         update(TrainingJob)
         .where(

@@ -16,7 +16,6 @@ POST /api/models/{id}/activate   make this the only active model
 from __future__ import annotations
 
 import asyncio
-import hmac
 import json
 import os
 from collections.abc import Callable, Coroutine
@@ -25,16 +24,18 @@ from typing import Annotated, Any
 
 from csi_models import TrainedModel, TrainingJob
 from csi_models.features import FeatureConfig
+from csi_models.fields import STORABLE, JsonObject, RowId, StorableText
 from csi_models.model_limits import MAX_MODEL_BYTES
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from fastapi.routing import APIRoute
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy import Select, func, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from ..db import SessionDep
-from ..ml_auth import ML_CONTROL_SECRET_HEADER, require_ml_control_secret
+from ..errors import describe
+from ..ml_auth import ML_CONTROL_SECRET_HEADER, require_ml_control_secret, secrets_match
 
 router = APIRouter()
 
@@ -48,10 +49,14 @@ MODEL_ACTIVATION_LOCK_ID = 0x47524D4D4F44454C
 ACTIVATION_LOCK_TIMEOUT = "5s"
 ACTIVATION_STATEMENT_TIMEOUT = "10s"
 
+_json_object = TypeAdapter(JsonObject)
+
 # Form fields allowed beside the model. Starlette holds each in memory and
 # refuses one over 1 MiB.
 MAX_UPLOAD_FIELDS = 8
 MAX_UPLOAD_BODY_BYTES = MAX_MODEL_BYTES + MAX_UPLOAD_FIELDS * 2**20
+# Many times what a feature config needs; checking a huge one is slow.
+MAX_FEATURE_CONFIG_LENGTH = 4096
 MODEL_TOO_LARGE = f"model_data must be at most {MAX_MODEL_BYTES // 2**20} MiB"
 
 # Storing a model holds about three copies of it in memory, so uploads take
@@ -101,9 +106,7 @@ def require_model_upload_secret(
     """Guard model uploads when a shared secret is configured."""
     if not MODEL_UPLOAD_SHARED_SECRET:
         return
-    if provided_secret is None or not hmac.compare_digest(
-        provided_secret, MODEL_UPLOAD_SHARED_SECRET
-    ):
+    if not secrets_match(provided_secret, MODEL_UPLOAD_SHARED_SECRET):
         raise HTTPException(
             status_code=401,
             detail=f"{MODEL_UPLOAD_SECRET_HEADER} required",
@@ -186,7 +189,7 @@ async def active_model(session: SessionDep):
 
 
 @router.get("/{model_id}/data")
-async def model_data(model_id: int, session: SessionDep):
+async def model_data(model_id: RowId, session: SessionDep):
     result = await session.execute(
         select(TrainedModel.model_data).where(TrainedModel.id == model_id)
     )
@@ -198,13 +201,13 @@ async def model_data(model_id: int, session: SessionDep):
 
 async def upload_model(
     session: SessionDep,
+    name: Annotated[str, Form(min_length=1, max_length=255), STORABLE],
     _: None = Depends(require_model_upload_secret),
-    name: str = Form(...),
     metrics: str = Form(...),
-    feature_config: str = Form(...),
-    training_job_id: int | None = Form(None),
-    daemon_id: int | None = Form(None),
-    claim_token: str | None = Form(None, min_length=16, max_length=255),
+    feature_config: str = Form(..., max_length=MAX_FEATURE_CONFIG_LENGTH),
+    training_job_id: RowId | None = Form(None),
+    daemon_id: RowId | None = Form(None),
+    claim_token: StorableText | None = Form(None, min_length=16, max_length=255),
     ml_control_secret: Annotated[str | None, Header(alias=ML_CONTROL_SECRET_HEADER)] = None,
     model_data: UploadFile = File(...),
 ):
@@ -231,20 +234,26 @@ async def upload_model(
         require_ml_control_secret(ml_control_secret)
 
     try:
-        metrics_obj = json.loads(metrics)
-        feature_config_obj = json.loads(feature_config)
-    except json.JSONDecodeError as exc:
+        metrics_obj = _json_object.validate_python(json.loads(metrics))
+        feature_config_obj = _json_object.validate_python(json.loads(feature_config))
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422, detail=f"metrics and feature_config: {exc.errors()[0]['msg']}"
+        ) from None
+    except (ValueError, RecursionError) as exc:
         raise HTTPException(status_code=422, detail=f"Invalid JSON: {exc}") from exc
-    if not isinstance(metrics_obj, dict) or not isinstance(feature_config_obj, dict):
-        raise HTTPException(status_code=422, detail="metrics and feature_config must be objects")
 
     try:
         # Store the parsed form, so every stored config loads in Völva.
         feature_config_obj = FeatureConfig.model_validate(feature_config_obj).model_dump(
             mode="json"
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid feature_config: {exc}") from exc
+    except ValidationError as exc:
+        problems = "; ".join(
+            ".".join(["feature_config", *map(str, e["loc"])]) + f": {e['msg']}"
+            for e in describe(exc.errors())
+        )
+        raise HTTPException(status_code=422, detail=problems) from None
 
     if (model_data.size or 0) > MAX_MODEL_BYTES:
         raise HTTPException(status_code=413, detail=MODEL_TOO_LARGE)
@@ -294,7 +303,7 @@ router.add_api_route(
 
 
 @router.post("/{model_id}/activate", response_model=ModelOut)
-async def activate_model(model_id: int, session: SessionDep):
+async def activate_model(model_id: RowId, session: SessionDep):
     """Make one model active and every other model inactive.
 
     The partial unique index ``trained_models_one_active`` is checked row by

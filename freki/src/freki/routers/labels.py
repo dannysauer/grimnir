@@ -21,7 +21,8 @@ from typing import Annotated
 
 import structlog
 from csi_models import Label, get_session_factory
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from csi_models.fields import STORABLE, RowId, StorableText, Timestamp
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -29,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..backfill import BACKGROUND_LABEL_LOCK_WAIT, lock_label_changes
 from ..db import SessionDep
+from ..errors import ApiError
 from ..training_samples_access import is_training_samples_permission_error
 
 router = APIRouter()
@@ -36,6 +38,7 @@ log = structlog.get_logger(__name__)
 
 MAX_OCCUPANTS = 100
 MAX_NOTES_LENGTH = 1000
+MAX_LIST_MINUTES = 10 * 366 * 24 * 60  # ten years
 # Caps one window's relabel at a size a single statement can normally finish
 # inside BACKFILL_STATEMENT_TIMEOUT; the timeout still bounds it.
 MAX_LABEL_DURATION = timedelta(hours=24)
@@ -126,25 +129,24 @@ def _strip_room(value: str) -> str:
     return value
 
 
-RoomName = Annotated[str, AfterValidator(_strip_room)]
+TrimmedRoom = Annotated[StorableText, AfterValidator(_strip_room)]
 Occupants = Annotated[int, Field(ge=0, le=MAX_OCCUPANTS, strict=True)]
-Notes = Annotated[str, Field(max_length=MAX_NOTES_LENGTH)]
+Minutes = Annotated[int, Query(ge=1, le=MAX_LIST_MINUTES)]
+Notes = Annotated[str, Field(max_length=MAX_NOTES_LENGTH), STORABLE]
 
 
 class LabelCreate(BaseModel):
     """Body of ``POST /api/labels``."""
 
-    time_start: datetime
-    time_end: datetime
-    room: RoomName
+    time_start: Timestamp
+    time_end: Timestamp
+    room: TrimmedRoom
     occupants: Occupants = 1
     notes: Notes | None = None
 
     @model_validator(mode="after")
     def bounded_range(self) -> LabelCreate:
-        """Reject a range without a time zone, empty, inverted, or too long."""
-        if self.time_start.tzinfo is None or self.time_end.tzinfo is None:
-            raise ValueError("time_start and time_end need a time zone")
+        """Reject a range that is empty, inverted, or too long."""
         if self.time_end <= self.time_start:
             raise ValueError("time_end must be after time_start")
         if self.time_end - self.time_start > MAX_LABEL_DURATION:
@@ -162,7 +164,7 @@ class LabelUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    room: RoomName | None = None
+    room: TrimmedRoom | None = None
     occupants: Occupants | None = None
     notes: Notes | None = None
 
@@ -278,9 +280,8 @@ async def _backfill_label_best_effort(label_id: int, start: datetime, end: datet
 
 
 def _unknown_room(room: str) -> HTTPException:
-    return HTTPException(
-        status_code=422,
-        detail=f"Room '{room}' does not exist — add it via manage rooms first",
+    return ApiError(
+        422, "unknown_room", f"Room '{room}' does not exist — add it via manage rooms first"
     )
 
 
@@ -325,7 +326,7 @@ async def _get_label_for_update(session: AsyncSession, label_id: int) -> Label:
 
 
 @router.get("", response_model=list[LabelOut])
-async def list_labels(session: SessionDep, minutes: int = 120):
+async def list_labels(session: SessionDep, minutes: Minutes = 120):
     """List labels that end within the last ``minutes`` minutes."""
     cutoff = datetime.now(tz=UTC) - timedelta(minutes=minutes)
     result = await session.execute(
@@ -359,7 +360,7 @@ async def create_label(body: LabelCreate, background_tasks: BackgroundTasks, ses
 
 
 @router.patch("/{label_id}", response_model=LabelOut)
-async def update_label(label_id: int, body: LabelUpdate, session: SessionDep):
+async def update_label(label_id: RowId, body: LabelUpdate, session: SessionDep):
     """Change a label's room, occupants, or notes.
 
     A room change relabels the window's raw samples in the same bounded
@@ -400,7 +401,7 @@ async def update_label(label_id: int, body: LabelUpdate, session: SessionDep):
 
 
 @router.delete("/{label_id}", status_code=204)
-async def delete_label(label_id: int, session: SessionDep):
+async def delete_label(label_id: RowId, session: SessionDep):
     """Delete a label and relabel its window from the labels that remain."""
     try:
         await lock_label_changes(session)

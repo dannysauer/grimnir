@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "FastAPI backend — SSE streaming + REST API for CSI localization"
 requires-python = ">=3.12"
 dependencies = [
+    "anyio==4.17.0",
     "csi-models[features]",
     "fastapi==0.115.5",
     "uvicorn[standard]==0.32.1",
