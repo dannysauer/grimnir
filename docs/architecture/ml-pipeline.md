@@ -79,8 +79,11 @@ them. Adjacent windows are nearly identical, so those numbers run high
 
 The model is serialized with joblib and uploaded with its metrics and
 `feature_config`. While a job runs, Nornir heartbeats it. Freki fails a
-running job whose heartbeat goes stale and queues it again
-([#85](https://github.com/dannysauer/grimnir/issues/85)).
+running job whose heartbeat goes stale and queues a copy, which records its
+attempt number and the job it retries. A job on its `MAX_JOB_ATTEMPTS`-th
+attempt, three by default, is failed without a copy, so a spec that crashes
+Nornir every time stops after `MAX_JOB_ATTEMPTS` runs instead of cycling
+forever.
 
 ## Inference
 

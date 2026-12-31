@@ -30,6 +30,8 @@ def _running_job(
         spec={"rooms": ["living_room"]},
         daemon_id=daemon_id,
         claim_token=claim_token,
+        attempt=1,
+        retry_of=None,
         created_at=datetime(2026, 4, 18, 19, 0, tzinfo=UTC),
         claimed_at=datetime(2026, 4, 18, 19, 5, tzinfo=UTC),
         heartbeat_at=datetime(2026, 4, 18, 19, 6, tzinfo=UTC),

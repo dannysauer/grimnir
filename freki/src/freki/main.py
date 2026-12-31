@@ -16,6 +16,9 @@ Environment variables:
   ML_CONTROL_SHARED_SECRET   optional shared secret required for daemon/job ML writes
   ORPHAN_CHECK_INTERVAL_S    reaper poll interval (default 60)
   ORPHAN_TIMEOUT_S           training job heartbeat timeout (default 300)
+  MAX_JOB_ATTEMPTS           runs a stalling job gets before the reaper gives
+                             up on it (default 3, clamped to 1-100; must be
+                             an integer)
   CSI_STREAM_INTERVAL_MS     /api/csi-stream poll interval (default 200)
   CSI_STREAM_MAX_BATCH       /api/csi-stream max rows per tick (default 200)
   ALLOWED_HOSTS              comma-separated host names to answer to, besides
