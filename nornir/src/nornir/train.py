@@ -10,12 +10,14 @@ train.py — run one training job end-to-end.
    with ``csi_models.features.extract_features``. A window never spans a
    receiver's outage or a change in its row layout (bandwidth and values per
    row). If more than one layout forms windows, the layout with the most
-   windows is kept, because one model takes one vector width. Every row left
-   out is counted by reason in the model's metrics.
+   windows is kept, because one model takes one vector width, and the job
+   fails if the others hold more than ``MAX_OTHER_LAYOUT_SHARE`` of them.
+   Every row left out is counted by reason in the model's metrics.
 4. Check the dataset before fitting: every room in the job needs at least
    ``min_windows_per_room`` windows, and the forest's worst-case size must fit
-   under ``MAX_FOREST_BYTES``. ``MAX_WINDOWS`` and ``MAX_BUFFERED_ROWS`` stop a
-   job early, while the data is read, before it can fill Nornir's memory.
+   under ``MAX_FOREST_BYTES``. ``MAX_WINDOWS``, ``MAX_BUFFERED_ROWS``, and
+   ``MAX_DATA_BYTES`` stop a job early, while the data is read, before it can
+   fill Nornir's memory.
 5. Evaluate on held-out sessions, when every room has at least two sessions,
    and store accuracy, macro F1, per-room precision and recall, per-receiver
    accuracy, and a confusion matrix.
@@ -48,6 +50,7 @@ from csi_models.features import (
     extract_features,
     row_layout,
 )
+from csi_models.model_limits import MAX_MODEL_BYTES
 from csi_models.training_spec import JobSpec, RandomForestParams
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score, confusion_matrix, precision_recall_fscore_support
@@ -63,9 +66,9 @@ SESSION_GAP_S = MAX_ROW_GAP_S
 # Share of each room's windows to hold out for evaluation, by whole sessions.
 TEST_FRACTION = 0.2
 # Refuse a job whose forest could take more memory than this. The estimate is
-# a worst case; real forests measure 3 to 43% of it. Völva's memory limit is
-# 1 GiB, and loading a model takes about twice the forest's size, so a model
-# Nornir can build must stay well under half of that.
+# a worst case; real forests measure 3 to 43% of it. Loading a model takes
+# Völva about twice the forest's size, on top of the model it is replacing, so
+# this is what keeps a load inside Völva's 2 GiB memory limit.
 MAX_FOREST_BYTES = 512 * 2**20
 # Refuse a job before it has built more windows than this, so a long time
 # range at a small window_size can't fill Nornir's memory.
@@ -74,6 +77,22 @@ MAX_WINDOWS = 1_000_000
 # any receiver that sends packets, so this bounds what a flood of new
 # receivers can make Nornir hold.
 MAX_BUFFERED_ROWS = 100_000
+# Values held at once, in finished windows' features and in partial windows'
+# rows. Building the dataset and evaluating a model each hold about two copies
+# of the features, so this keeps a job inside Nornir's 4 GiB memory limit
+# whatever its row width.
+MAX_DATA_BYTES = 512 * 2**20
+# Refuse a job when more than this share of its windows came in layouts other
+# than the one kept. A receiver on the wrong bandwidth, or a flood of spoofed
+# packets, would otherwise decide what the model learns.
+MAX_OTHER_LAYOUT_SHARE = 0.25
+# Threads that fit or evaluate a forest. Each holds its own per-window arrays,
+# about 60 MiB at MAX_WINDOWS, so one per core could pass Nornir's memory limit
+# on a large machine.
+MAX_FIT_THREADS = 8
+# Receivers listed in a model's metrics, busiest first, so the metrics don't
+# grow with the number of receivers.
+MAX_REPORTED_RECEIVERS = 64
 
 
 class TrainingDataError(ValueError):
@@ -107,7 +126,26 @@ class _Window:
 class _Buffer:
     layout: Layout
     last_time: datetime
-    rows: list[dict[str, Any]] = field(default_factory=list)
+    rows: list[dict[str, np.ndarray]] = field(default_factory=list)
+
+
+def _used_values(row: dict[str, Any], config: FeatureConfig) -> dict[str, np.ndarray]:
+    """Keep only the values ``config`` uses, as float32.
+
+    A row as parsed from JSON takes about ten times the memory.
+    """
+    used = {}
+    if config.include_amplitude:
+        used["amplitude"] = np.asarray(row["amplitude"], dtype=np.float32)
+    if config.include_phase:
+        used["phase"] = np.asarray(row["phase"], dtype=np.float32)
+    return used
+
+
+def _row_bytes(layout: Layout) -> int:
+    """Size of one buffered row's values."""
+    _, n_amp, n_phase = layout
+    return (n_amp + n_phase) * np.dtype(np.float32).itemsize
 
 
 async def _windows(
@@ -125,19 +163,24 @@ async def _windows(
     ``SESSION_GAP_S``, when its layout changes, and at the end of the data.
     So no window mixes labels, spans an outage, or mixes layouts, and the
     buffered rows never exceed one window per receiver.
+
+    Stops the job once the windows yielded and the rows buffered would hold
+    more than ``MAX_DATA_BYTES`` together.
     """
     buffers: dict[int, _Buffer] = {}
     buffered = 0
+    held_bytes = 0
     session = -1
     last_label: str | None = None
     last_time: datetime | None = None
 
     def discard(rid: int, reason: str) -> None:
-        nonlocal buffered
+        nonlocal buffered, held_bytes
         dropped = buffers.pop(rid)
         if dropped.rows:
             rows_dropped[reason] += len(dropped.rows)
             buffered -= len(dropped.rows)
+            held_bytes -= len(dropped.rows) * _row_bytes(dropped.layout)
 
     async for row in row_stream:
         row_time = datetime.fromisoformat(row["time"])
@@ -167,18 +210,27 @@ async def _windows(
             buf = None
         if buf is None:
             buf = buffers[rid] = _Buffer(layout=layout, last_time=row_time)
-        buf.rows.append(row)
+        buf.rows.append(_used_values(row, feature_config))
         buf.last_time = row_time
         buffered += 1
+        held_bytes += _row_bytes(layout)
         if buffered > MAX_BUFFERED_ROWS:
             raise TrainingDataError(
                 f"over {MAX_BUFFERED_ROWS} rows waiting in partial windows across "
                 f"{len(buffers)} receivers at {row['time']}. That many receivers "
                 "sending at once is likely spoofed packets; check the receivers table."
             )
+        if held_bytes > MAX_DATA_BYTES:
+            raise TrainingDataError(
+                f"over {MAX_DATA_BYTES // 2**20} MiB of training data by {row['time']}, "
+                f"at {layout[1] + layout[2]} values per row. Train on a shorter period "
+                "or raise window_size."
+            )
         if len(buf.rows) >= window_size:
+            features = extract_features(buf.rows, feature_config)
+            held_bytes += features.nbytes - len(buf.rows) * _row_bytes(layout)
             yield _Window(
-                features=extract_features(buf.rows, feature_config),
+                features=features,
                 label=label,
                 receiver_id=rid,
                 session=session,
@@ -229,13 +281,14 @@ async def _collect(
 
     layouts = Counter(w.layout for w in windows)
     layout, _ = layouts.most_common(1)[0]
+    _check_layout_share(windows, layouts, layout)
     for other, count in layouts.items():
         if other != layout:
             rows_dropped["other_layout"] += count * window_size
     kept = [w for w in windows if w.layout == layout]
 
     return Dataset(
-        x=np.vstack([w.features for w in kept]).astype(np.float32),
+        x=np.vstack([w.features for w in kept], dtype=np.float32),
         y=np.asarray([w.label for w in kept]),
         receivers=np.asarray([w.receiver_id for w in kept]),
         sessions=np.asarray([w.session for w in kept]),
@@ -243,6 +296,27 @@ async def _collect(
         rows_fetched=row_count,
         rows_used=len(kept) * window_size,
         rows_dropped=rows_dropped,
+    )
+
+
+def _describe_layout(layout: Layout) -> str:
+    bandwidth, n_amp, n_phase = layout
+    return f"bandwidth {bandwidth}, {n_amp} amplitude and {n_phase} phase values per row"
+
+
+def _check_layout_share(windows: list[_Window], layouts: Counter[Layout], kept: Layout) -> None:
+    """Refuse a job when too many of its windows are in a layout that lost."""
+    lost = len(windows) - layouts[kept]
+    if lost <= MAX_OTHER_LAYOUT_SHARE * len(windows):
+        return
+    seen = "; ".join(f"{_describe_layout(lay)}: {n} windows" for lay, n in layouts.most_common(3))
+    receivers = Counter(w.receiver_id for w in windows if w.layout != kept)
+    ids = ", ".join(str(rid) for rid, _ in receivers.most_common(5))
+    raise TrainingDataError(
+        f"{lost} of {len(windows)} windows aren't in the most common row layout, over "
+        f"the {MAX_OTHER_LAYOUT_SHARE:.0%} limit. Most common: {seen}. The rest came mostly "
+        f"from receivers {ids}. Set every receiver to the same bandwidth, or, if you don't "
+        "recognize a receiver, look for spoofed packets, then label a new period."
     )
 
 
@@ -258,11 +332,9 @@ def _check_dataset(data: Dataset, rooms: list[str], min_windows: int) -> None:
     short = {room: counts.get(room, 0) for room in rooms if counts.get(room, 0) < min_windows}
     if short:
         detail = ", ".join(f"{room} has {n}" for room, n in sorted(short.items()))
-        bandwidth, n_amp, n_phase = data.layout
         raise TrainingDataError(
             f"not enough windows: {detail}; each room needs at least {min_windows}. "
-            f"Windows use the most common layout (bandwidth {bandwidth}, "
-            f"{n_amp} amplitude and {n_phase} phase values per row). Rows dropped: "
+            f"Windows use the most common layout ({_describe_layout(data.layout)}). Rows dropped: "
             f"{_describe_drops(data.rows_dropped)}. Label more time in those rooms, "
             "or leave them out of the job."
         )
@@ -278,7 +350,7 @@ def _new_classifier(params: RandomForestParams) -> RandomForestClassifier:
         min_samples_leaf=params.min_samples_leaf,
         class_weight=params.class_weight,
         random_state=params.random_state,
-        n_jobs=-1,
+        n_jobs=min(MAX_FIT_THREADS, joblib.cpu_count()),
     )
 
 
@@ -344,7 +416,7 @@ def _evaluate(
     )
     per_receiver = {
         str(rid): float(accuracy_score(y_true[mask], y_pred[mask]))
-        for rid in sorted(set(test_receivers.tolist()))
+        for rid in sorted(_windows_per_receiver(test_receivers))
         for mask in [test_receivers == rid]
     }
     return {
@@ -369,6 +441,11 @@ def _evaluate(
             "rows": confusion_matrix(y_true, y_pred, labels=labels).tolist(),
         },
     }
+
+
+def _windows_per_receiver(receivers: np.ndarray) -> dict[int, int]:
+    """Count windows for the ``MAX_REPORTED_RECEIVERS`` busiest receivers."""
+    return dict(Counter(receivers.tolist()).most_common(MAX_REPORTED_RECEIVERS))
 
 
 def _sessions_per_room(data: Dataset) -> dict[str, set[int]]:
@@ -447,8 +524,9 @@ def _dataset_summary(data: Dataset, spec: JobSpec) -> dict[str, Any]:
         "windows": int(len(data.y)),
         "windows_per_room": dict(sorted(Counter(data.y.tolist()).items())),
         "sessions_per_room": {r: len(s) for r, s in sorted(sessions_per_room.items())},
+        "receivers": len(set(data.receivers.tolist())),
         "windows_per_receiver": {
-            str(r): n for r, n in sorted(Counter(data.receivers.tolist()).items())
+            str(r): n for r, n in sorted(_windows_per_receiver(data.receivers).items())
         },
         "layout": {
             "bandwidth": data.layout[0],
@@ -518,6 +596,12 @@ async def run_job(
     )
 
     model_bytes = await asyncio.to_thread(_serialize, clf)
+    if len(model_bytes) > MAX_MODEL_BYTES:
+        raise TrainingDataError(
+            f"model too large: {len(model_bytes) / 2**20:.0f} MiB serialized, over the "
+            f"{MAX_MODEL_BYTES // 2**20} MiB limit. Lower n_estimators or max_depth, or raise "
+            "min_samples_leaf."
+        )
     log.info(
         "train.finished",
         job_id=job["id"],

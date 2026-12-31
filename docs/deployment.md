@@ -136,6 +136,43 @@ docker compose -f bifrost/compose.yaml logs -f geri
 You should see Geri listening on UDP 5005 and receiver activity after Muninn
 starts sending packets.
 
+### Memory limits
+
+Three services have a memory limit, in Compose and in the Helm chart, sized to
+the largest training job and model Grimnir accepts:
+
+| Service | Limit |
+|---------|-------|
+| Freki | 1 GiB |
+| Nornir | 4 GiB |
+| Volva | 2 GiB |
+
+These are ceilings, not reservations. If the host can't spare 4 GiB on top of
+what everything else on it uses, lower Nornir's limit, or a large job can
+still use up the host's memory. A job that needs more than a lowered limit
+gets its container killed instead of failing with a message. Freki then queues
+it again, up to `MAX_JOB_ATTEMPTS` runs, so cancel it and submit a smaller one.
+
+To change a limit in Compose, add an override file and pass it with a
+second `-f`:
+
+```yaml
+# bifrost/compose.override.yaml
+services:
+  nornir:
+    mem_limit: 2g
+    memswap_limit: 2g
+```
+
+```bash
+docker compose -f bifrost/compose.yaml -f bifrost/compose.override.yaml up -d
+```
+
+Pass both files every time you run `up`. Without the override, Compose goes
+back to the default limit.
+
+In Helm, set `nornir.resources.limits.memory`.
+
 ## Helm
 
 The chart is published as:
@@ -190,7 +227,8 @@ Important values:
 | `mlControlAuth.sharedSecret` | Empty | Creates a Secret for Nornir control writes and Völva's prediction publish. Prefer `existingSecret` on shared clusters. |
 | `prometheus.serviceMonitor.enabled` | `false` | Requires Prometheus Operator CRDs. |
 | `grafana.dashboard.enabled` | `false` | Creates a dashboard ConfigMap for a Grafana sidecar. |
-| `vpa.enabled` | `false` | Requires Vertical Pod Autoscaler CRDs. |
+| `freki.resources`, `nornir.resources`, `volva.resources` | Memory requests and limits | See [Memory limits](#memory-limits). |
+| `vpa.enabled` | `false` | Requires Vertical Pod Autoscaler CRDs. Sets requests, never limits. |
 
 Example Geri service annotations:
 

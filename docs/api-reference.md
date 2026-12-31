@@ -152,10 +152,16 @@ misspelled setting fails when the job is created rather than being ignored.
 | `feature_config.include_phase` | `false` | Use phase. At least one of the two must be `true`. |
 
 The bounds keep one job from tying up Nornir for hours or exhausting its
-memory. Nornir also refuses a job, before fitting, when the forest's
-worst-case size is over 512 MiB, and while reading the data, once it has
-more than 1,000,000 windows or more than 100,000 rows waiting in partial
-windows across receivers. Each error names what to change.
+memory. Nornir also fails a job:
+
+- While reading the data, once it has more than 1,000,000 windows, more than
+  512 MiB of features and buffered rows, or more than 100,000 rows waiting in
+  partial windows across receivers.
+- Before fitting, when more than a quarter of the windows aren't in the most
+  common row layout, or when the forest's worst-case size is over 512 MiB.
+- After fitting, when the serialized model is over 128 MiB.
+
+Each error names what to change.
 
 The spec model is `JobSpec` in `mimir/src/csi_models/training_spec.py`.
 
@@ -170,9 +176,9 @@ A model's `metrics`, as Nornir writes them:
 | `evaluation.split` | `held_out_sessions`. |
 | `evaluation.train_windows`, `evaluation.test_windows`, `evaluation.test_sessions` | How the evaluation split the data. |
 | `evaluation.per_room` | Room name to `precision`, `recall`, `f1`, and `support`, the number of held-out windows. |
-| `evaluation.per_receiver_accuracy` | Receiver id, as a string, to accuracy on that receiver's held-out windows. |
+| `evaluation.per_receiver_accuracy` | Receiver id, as a string, to accuracy on that receiver's held-out windows, for the 64 receivers with the most of them. |
 | `evaluation.confusion_matrix` | `labels`, the room order, and `rows`: `rows[i][j]` counts windows of room `i` predicted as room `j`. |
-| `dataset` | `time_start`, `time_end`, `rooms`, `rows_fetched`, `rows_used`, `rows_dropped` by reason, `windows`, `windows_per_room`, `sessions_per_room`, `windows_per_receiver`, and `layout`. `rows_used` plus every `rows_dropped` count equals `rows_fetched`. The [ML pipeline page](architecture/ml-pipeline.md#training) lists the reasons. |
+| `dataset` | `time_start`, `time_end`, `rooms`, `rows_fetched`, `rows_used`, `rows_dropped` by reason, `windows`, `windows_per_room`, `sessions_per_room`, `receivers`, `windows_per_receiver`, and `layout`. `receivers` counts the receivers with at least one window used; `windows_per_receiver` lists the 64 with the most windows. `rows_used` plus every `rows_dropped` count equals `rows_fetched`. The [ML pipeline page](architecture/ml-pipeline.md#training) lists the reasons. |
 | `dataset.layout` | `bandwidth`, `amplitude_values`, and `phase_values` of the rows the model was trained on. A channel the `feature_config` doesn't use counts as 0. Völva drops rows of any other layout. |
 | `fit_duration_s`, `evaluation_duration_s` | Seconds spent fitting the uploaded model, and seconds spent on the evaluation. |
 | `classes`, `feature_dim`, `model_type`, `window_size`, `feature_version` | What was fitted, and how. |
@@ -189,7 +195,7 @@ the same environment variable is configured for the daemon.
 | GET | `/api/models` | Optional `limit`, default 50, max 500 | Lists model metadata without loading model bytes. |
 | GET | `/api/models/active` | None | Returns active model metadata or `404` when no model is active. |
 | GET | `/api/models/{model_id}/data` | None | Downloads the raw serialized model bytes as `application/octet-stream`. |
-| POST | `/api/models` | `multipart/form-data`: `name`, `metrics` JSON string, `feature_config` JSON string, optional `training_job_id`, `model_data` file | Uploads a trained model. Validates the JSON, and stores `feature_config` as parsed, with defaults filled in. |
+| POST | `/api/models` | `multipart/form-data`: `name`, `metrics` JSON string, `feature_config` JSON string, optional `training_job_id`, `model_data` file | Uploads a trained model. Validates the JSON, and stores `feature_config` as parsed, with defaults filled in. Returns `413` when `model_data` is over 128 MiB, `411` when the request has no `Content-Length`, `415` when it isn't `multipart/form-data`, and `400` when it has more than eight fields besides `model_data`. Freki stores one upload at a time. Another waits up to 15 seconds for its turn, then gets `503`. |
 | POST | `/api/models/{model_id}/activate` | None | Atomically marks one model active and clears the previous active model. Returns `503` if another activation holds the lock for more than a few seconds. |
 
 ## Predictions

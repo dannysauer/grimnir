@@ -43,6 +43,10 @@ services:
       dockerfile: freki/Dockerfile
     image: grimnir/freki:latest
     restart: unless-stopped
+    # Room to store the largest model Freki accepts. Setting memswap_limit to
+    # the same value keeps the container out of swap, here and below.
+    mem_limit: 1g
+    memswap_limit: 1g
     environment:
       DATABASE_URL: ${DATABASE_URL}
       HOST:         "0.0.0.0"
@@ -81,6 +85,10 @@ services:
       dockerfile: nornir/Dockerfile
     image: grimnir/nornir:latest
     restart: unless-stopped
+    # Room for the largest job Nornir accepts, so training can't starve the
+    # other services on this host.
+    mem_limit: 4g
+    memswap_limit: 4g
     environment:
       FREKI_URL:         "http://freki:8000"
       METRICS_PORT:      "8001"
@@ -103,6 +111,9 @@ services:
       dockerfile: volva/Dockerfile
     image: grimnir/volva:latest
     restart: unless-stopped
+    # Room to load the largest model while the previous one is still serving.
+    mem_limit: 2g
+    memswap_limit: 2g
     environment:
       FREKI_URL:       "http://freki:8000"
       HOST:            "0.0.0.0"

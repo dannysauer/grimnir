@@ -132,15 +132,59 @@ async def test_one_wider_row_ends_the_window_and_is_counted() -> None:
 
 
 async def test_the_most_common_layout_wins_and_the_rest_is_counted() -> None:
-    rows = _session(0, "kitchen", 1, 10, width=4)
+    rows = _session(0, "kitchen", 1, 20, width=4)
     rows += _session(0.05, "kitchen", 1, 7, width=8, receiver_id=2)
 
     data = await _collect(_by_time(rows))
 
     assert data.layout == (20, 4, 0)
-    assert data.x.shape == (2, 8)  # mean and variance of 4 values
+    assert data.x.shape == (4, 8)  # mean and variance of 4 values
     # 5 rows made a width-8 window that wasn't kept; 2 never filled one.
     assert data.rows_dropped == {"other_layout": 5, "incomplete_window": 2}
+
+
+# Verifies GRM-050, at the limit and just past it.
+async def test_a_job_fails_when_other_layouts_hold_too_many_windows() -> None:
+    def _rows(narrow: int) -> list[dict[str, Any]]:
+        rows = _session(0, "kitchen", 1, narrow * 5, receiver_id=1)
+        return _by_time(rows + _session(0.05, "kitchen", 1, 10, width=8, receiver_id=7))
+
+    at_limit = await _collect(_rows(narrow=6))  # 2 of 8 windows
+    assert at_limit.rows_dropped == {"other_layout": 10}
+
+    with pytest.raises(train.TrainingDataError) as failed:
+        await _collect(_rows(narrow=5))  # 2 of 7 windows
+    message = str(failed.value)
+    assert "2 of 7 windows" in message
+    assert "8 amplitude and 0 phase values per row: 2 windows" in message
+    assert "mostly from receivers 7." in message
+
+
+async def test_the_data_cap_counts_windows_and_partial_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A row holds 4 values, 16 bytes; a window's features hold 8, 32 bytes.
+    # Four windows and five rows are the first to pass 200 bytes.
+    monkeypatch.setattr(train, "MAX_DATA_BYTES", 200)
+    kept = await _collect(_session(0, "kitchen", 1, 24))
+    assert len(kept.y) == 4
+
+    with pytest.raises(train.TrainingDataError, match="at 4 values per row"):
+        await _collect(_session(0, "kitchen", 1, 25))
+
+
+async def test_a_discarded_partial_window_leaves_the_data_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(train, "MAX_DATA_BYTES", 100)
+    rows: list[dict[str, Any]] = []
+    for i in range(20):
+        rows += _session(i * 120, "kitchen", 1, 4)  # never fills a window
+    rows += _session(20 * 120, "kitchen", 1, 5)
+
+    data = await _collect(rows)
+
+    assert data.rows_dropped == {"incomplete_window": 80}
 
 
 async def test_a_job_with_too_many_windows_stops_while_reading(
@@ -346,6 +390,13 @@ async def test_evaluation_names_every_room_with_one_session() -> None:
     assert metrics["evaluation"]["skipped"].startswith("kitchen, office have only one")
 
 
+@pytest.mark.parametrize(("cores", "threads"), [(4, 4), (64, 8)])
+def test_fit_threads_are_capped(monkeypatch: pytest.MonkeyPatch, cores: int, threads: int) -> None:
+    monkeypatch.setattr(train.joblib, "cpu_count", lambda: cores)
+
+    assert train._new_classifier(RandomForestParams()).n_jobs == threads
+
+
 async def test_a_forest_that_could_exhaust_memory_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -453,6 +504,36 @@ async def test_run_job_fails_before_fitting_when_a_room_is_short(
     with pytest.raises(train.TrainingDataError, match="office has 0"):
         await train.run_job(client=_FakeClient(rows), job=_job())
     assert submitted == []
+
+
+# Verifies GRM-049: Nornir never hands Freki a model it would refuse.
+async def test_run_job_refuses_a_model_over_the_upload_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows: list[dict[str, Any]] = []
+    for i, (label, level) in enumerate([("kitchen", 1), ("office", 9)] * 2):
+        rows += _session(i * 120, label, level, 15)
+    model_bytes, _, _ = await train.run_job(client=_FakeClient(rows), job=_job())
+    monkeypatch.setattr(train, "MAX_MODEL_BYTES", len(model_bytes))
+    await train.run_job(client=_FakeClient(rows), job=_job())
+    monkeypatch.setattr(train, "MAX_MODEL_BYTES", len(model_bytes) - 1)
+
+    with pytest.raises(train.TrainingDataError, match="serialized, over the"):
+        await train.run_job(client=_FakeClient(rows), job=_job())
+
+
+async def test_metrics_list_only_the_busiest_receivers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(train, "MAX_REPORTED_RECEIVERS", 2)
+    rows: list[dict[str, Any]] = []
+    for i, (label, level) in enumerate([("kitchen", 1), ("office", 9)] * 2):
+        for rid, n in ((1, 5), (2, 10), (3, 15)):
+            rows += _session(i * 120 + rid / 100, label, level, n, receiver_id=rid)
+
+    _, metrics, _ = await train.run_job(client=_FakeClient(_by_time(rows)), job=_job())
+
+    assert metrics["dataset"]["receivers"] == 3
+    assert metrics["dataset"]["windows_per_receiver"] == {"2": 8, "3": 12}
+    assert list(metrics["evaluation"]["per_receiver_accuracy"]) == ["2", "3"]
 
 
 async def test_run_job_rejects_a_spec_with_an_unknown_key() -> None:

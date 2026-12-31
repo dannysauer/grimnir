@@ -55,7 +55,7 @@ what to measure.
 | GRM-048 | Freki MUST NOT queue a retry of a stalled training job whose `attempt` is `MAX_JOB_ATTEMPTS` or higher. | `freki/tests/integration/test_orphan_reaper_db.py` |
 | GRM-022 | Nornir and Völva MUST compute features with `csi_models.features.extract_features`. | unverified |
 | GRM-023 | Völva MUST refuse a model whose `feature_config.version` differs from its own `FEATURE_VERSION`. | unverified |
-| GRM-024 | Völva MUST keep serving the loaded model when a model refresh fails. | unverified |
+| GRM-024 | Völva MUST keep serving the loaded model when a model refresh fails. | `volva/tests/test_model_loader.py` |
 | GRM-025 | Every Freki replica MUST return the same current prediction. | unverified |
 | GRM-026 | A current prediction MUST read as stale once it is older than its `ttl_seconds`, and Völva MUST republish an unchanged prediction before then. | `freki/tests/test_predictions.py`, `freki/tests/integration/test_predictions_db.py`, `volva/tests/test_predict.py`, `volva/tests/test_main_config.py` |
 | GRM-027 | Völva MUST report an empty house as state `empty` with every room at zero, only when every receiver with fresh votes agrees, and MUST NOT report `empty` as a room. | `volva/tests/test_predict.py` |
@@ -63,12 +63,14 @@ what to measure.
 | GRM-029 | `extract_features` MUST return, for each configured statistic in order, that statistic of each value across the window, amplitude before phase. | `mimir/tests/test_features.py` |
 | GRM-043 | Nornir MUST count every row it fetches for a job as used in a window or dropped under a reason, and MUST NOT let a window span a session change, its receiver's own gap of more than 60 seconds, or a change in row layout. | `nornir/tests/test_train.py` |
 | GRM-044 | Nornir MUST score a model only on whole sessions it didn't train on, keeping at least one session of each room in training, and MUST skip the score when a room has only one session. | `nornir/tests/test_train.py` |
+| GRM-049 | Nornir MUST NOT upload, Freki MUST NOT store, and Völva MUST NOT download a serialized model over 128 MiB. | `nornir/tests/test_train.py`, `freki/tests/test_model_upload_route.py`, `freki/tests/integration/test_models_db.py`, `volva/tests/test_model_loader.py` |
+| GRM-050 | Nornir MUST fail a job when more than a quarter of its windows aren't in the most common row layout. | `nornir/tests/test_train.py` |
 
 ## Security
 
 | ID | Requirement | Verified by |
 | --- | --- | --- |
-| GRM-030 | When `MODEL_UPLOAD_SHARED_SECRET` is set, Freki MUST reject a model upload that lacks the matching `X-Grimnir-Model-Upload-Secret` header. | `freki/tests/test_ml_auth.py` checks the header comparison; no test checks that the route uses it |
+| GRM-030 | When `MODEL_UPLOAD_SHARED_SECRET` is set, Freki MUST reject a model upload that lacks the matching `X-Grimnir-Model-Upload-Secret` header. | `freki/tests/test_ml_auth.py`, `freki/tests/test_model_upload_route.py` |
 | GRM-031 | When `ML_CONTROL_SHARED_SECRET` is set, Freki MUST reject any of these calls that lacks the matching `X-Grimnir-ML-Control-Secret` header: a daemon heartbeat; a job claim, heartbeat, complete, or fail; or a prediction publish. | `freki/tests/test_ml_auth.py` checks the header comparison; `freki/tests/integration/test_predictions_db.py` checks the prediction publish; no test checks the daemon heartbeat or training-job routes |
 | GRM-032 | Freki MUST reject a job heartbeat, complete, or fail call that doesn't carry the claiming daemon's id and claim token. | `freki/tests/integration/test_training_jobs_db.py` |
 | GRM-033 | Nornir and Völva MUST NOT connect to PostgreSQL. | unverified |

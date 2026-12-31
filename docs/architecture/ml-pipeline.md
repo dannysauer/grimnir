@@ -81,7 +81,9 @@ amplitude and phase values in a row, counting only the channels the
 `feature_config` uses. A row that's missing a channel the config uses, or
 whose amplitude and phase lengths disagree when both are used, is dropped.
 One model takes one vector width, so when windows of more than one layout
-form, Nornir keeps the layout with the most windows.
+form, Nornir keeps the layout with the most windows. If the others hold more
+than a quarter of all windows, the job fails instead, with a message naming
+the most common layouts and the receivers that sent most of the rest.
 
 Every row Nornir fetches is either in a kept window or counted under one
 reason in `rows_dropped`:
@@ -98,10 +100,12 @@ windows, default 10. A job that falls short fails with a message naming each
 short room and its count, the layout kept, and the dropped counts. Nornir
 also estimates the forest's worst-case size from the window count, the
 classes, and the hyperparameters, and refuses a job over 512 MiB, so that
-Völva can load the model within its 1 GiB memory limit. While reading the
-data, Nornir stops a job that passes 1,000,000 windows, or that has more than
-100,000 rows waiting in partial windows across receivers, as a flood of
-spoofed receivers would.
+Völva can load the model within its 2 GiB memory limit. While reading the
+data, Nornir stops a job that passes 1,000,000 windows, that holds more than
+512 MiB of features and buffered rows, or that has more than 100,000 rows
+waiting in partial windows across receivers, as a flood of spoofed receivers
+would. Those caps, and fitting with at most eight threads, keep a job inside
+Nornir's 4 GiB memory limit.
 
 Nornir then scores the model on sessions it didn't train on. For each room it
 holds out whole sessions, about a fifth of that room's windows. It tries the
@@ -119,22 +123,24 @@ Finally it fits the model it uploads on every window.
 
 The model's `metrics` hold that evaluation and a `dataset` summary: the time
 range and rooms, rows fetched and dropped, windows and sessions per room,
-windows per receiver, and the row layout used. The
+windows for each of the 64 busiest receivers, and the row layout used. The
 [API reference](../api-reference.md#models) lists the fields.
 
 The model is serialized with joblib and uploaded with its metrics and
-`feature_config`. While a job runs, Nornir heartbeats it. Freki fails a
-running job whose heartbeat goes stale and queues a copy, which records its
-attempt number and the job it retries. A job on its `MAX_JOB_ATTEMPTS`-th
-attempt, three by default, is failed without a copy, so a spec that crashes
-Nornir every time stops after `MAX_JOB_ATTEMPTS` runs instead of cycling
-forever.
+`feature_config`. Nornir fails the job if the serialized model is over 128 MiB,
+and Freki refuses one over that size. While a job runs, Nornir heartbeats it.
+Freki fails a running job whose heartbeat goes stale and queues a copy, which
+records its attempt number and the job it retries. A job on its
+`MAX_JOB_ATTEMPTS`-th attempt, three by default, is failed without a copy, so
+a spec that crashes Nornir every time stops after `MAX_JOB_ATTEMPTS` runs
+instead of cycling forever.
 
 ## Inference
 
-Völva polls Freki for the active model and swaps it in when the id changes.
-It refuses a model whose `feature_config.version` differs from its own
-`FEATURE_VERSION`, and keeps serving the previous model when a refresh fails.
+Völva polls Freki for the active model, and downloads and swaps it in when the
+id changes. It refuses a model whose `feature_config.version` differs from its
+own `FEATURE_VERSION`, or whose stored size is over 128 MiB, and keeps serving
+the previous model when a refresh fails.
 
 It follows `/api/csi-stream` and keeps a window per receiver. It judges each
 row's layout the way Nornir does and drops a row it can't use. When the model

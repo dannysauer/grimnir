@@ -6,22 +6,27 @@ GET  /api/models/active          return currently-active model metadata, or 404
 GET  /api/models/{id}/data       stream the raw model_data bytes
 POST /api/models                 upload a trained model (multipart/form-data).
                                 When MODEL_UPLOAD_SHARED_SECRET is set,
-                                requires X-Grimnir-Model-Upload-Secret.
+                                requires X-Grimnir-Model-Upload-Secret. Refuses
+                                a model over MAX_MODEL_BYTES.
 POST /api/models/{id}/activate   make this the only active model
 """
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import os
+from collections.abc import Callable, Coroutine
 from datetime import datetime
 from typing import Annotated, Any
 
 from csi_models import TrainedModel
 from csi_models.features import FeatureConfig
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
+from csi_models.model_limits import MAX_MODEL_BYTES
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from sqlalchemy import Select, func, select, text, update
 from sqlalchemy.exc import DBAPIError
@@ -39,6 +44,17 @@ MODEL_ACTIVATION_LOCK_ID = 0x47524D4D4F44454C
 # connections from Freki's pool.
 ACTIVATION_LOCK_TIMEOUT = "5s"
 ACTIVATION_STATEMENT_TIMEOUT = "10s"
+
+# Form fields allowed beside the model. Starlette holds each in memory and
+# refuses one over 1 MiB.
+MAX_UPLOAD_FIELDS = 8
+MAX_UPLOAD_BODY_BYTES = MAX_MODEL_BYTES + MAX_UPLOAD_FIELDS * 2**20
+MODEL_TOO_LARGE = f"model_data must be at most {MAX_MODEL_BYTES // 2**20} MiB"
+
+# Storing a model holds about three copies of it in memory, so uploads take
+# turns. The wait ends before Nornir's 30-second request timeout does.
+_upload_turn = asyncio.Semaphore(1)
+UPLOAD_TURN_TIMEOUT_S = 15.0
 
 
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
@@ -91,6 +107,60 @@ def require_model_upload_secret(
         )
 
 
+class _ModelUploadRoute(APIRoute):
+    """Check a model upload before reading its body, then store one at a time.
+
+    FastAPI reads the whole form, spooling files to disk, before it resolves
+    any dependency, so checks made there come too late to save disk or
+    memory. The turn covers storing the model, not reading the request or
+    sending the response, so a slow client can't hold it.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """Wrap FastAPI's handler with the checks."""
+        handle = super().get_route_handler()
+
+        async def checked(request: Request) -> Response:
+            require_model_upload_secret(request.headers.get(MODEL_UPLOAD_SECRET_HEADER))
+            _check_upload_headers(request)
+            # FastAPI reuses this parsed form, so its own looser limits
+            # don't apply.
+            async with request.form(max_files=1, max_fields=MAX_UPLOAD_FIELDS):
+                try:
+                    async with asyncio.timeout(UPLOAD_TURN_TIMEOUT_S):
+                        await _upload_turn.acquire()
+                except TimeoutError:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Other model uploads are in progress; try again",
+                        headers={"Retry-After": "10"},
+                    ) from None
+                try:
+                    if await request.is_disconnected():
+                        raise HTTPException(status_code=400, detail="Client disconnected")
+                    return await handle(request)
+                finally:
+                    _upload_turn.release()
+
+        return checked
+
+
+def _check_upload_headers(request: Request) -> None:
+    """Refuse a body that is too large, of unknown length, or not multipart.
+
+    The server stops reading at the declared length, so it can be trusted.
+    Starlette holds any other kind of form in memory, whatever its size.
+    """
+    content_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if content_type != "multipart/form-data":
+        raise HTTPException(status_code=415, detail="Content-Type must be multipart/form-data")
+    length = request.headers.get("content-length", "")
+    if "transfer-encoding" in request.headers or not length.isdecimal():
+        raise HTTPException(status_code=411, detail="Content-Length required")
+    if int(length) > MAX_UPLOAD_BODY_BYTES:
+        raise HTTPException(status_code=413, detail=MODEL_TOO_LARGE)
+
+
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 
@@ -123,7 +193,6 @@ async def model_data(model_id: int, session: SessionDep):
     return Response(content=bytes(data), media_type="application/octet-stream")
 
 
-@router.post("", response_model=ModelOut, status_code=201)
 async def upload_model(
     session: SessionDep,
     _: None = Depends(require_model_upload_secret),
@@ -149,6 +218,8 @@ async def upload_model(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"Invalid feature_config: {exc}") from exc
 
+    if (model_data.size or 0) > MAX_MODEL_BYTES:
+        raise HTTPException(status_code=413, detail=MODEL_TOO_LARGE)
     raw = await model_data.read()
     if not raw:
         raise HTTPException(status_code=422, detail="model_data must not be empty")
@@ -164,6 +235,16 @@ async def upload_model(
     await session.commit()
     result = await session.execute(_model_metadata().where(TrainedModel.id == model.id))
     return ModelOut.model_validate(result.one()._mapping)
+
+
+router.add_api_route(
+    "",
+    upload_model,
+    methods=["POST"],
+    response_model=ModelOut,
+    status_code=201,
+    route_class_override=_ModelUploadRoute,
+)
 
 
 @router.post("/{model_id}/activate", response_model=ModelOut)

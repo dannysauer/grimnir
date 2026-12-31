@@ -20,6 +20,7 @@ import httpx
 import joblib
 import structlog
 from csi_models.features import FEATURE_VERSION, FeatureConfig, Layout
+from csi_models.model_limits import MAX_MODEL_BYTES
 
 log = structlog.get_logger(__name__)
 
@@ -55,19 +56,35 @@ def _trained_layout(metrics: Any) -> Layout | None:
     return layout
 
 
-async def fetch_active(client: httpx.AsyncClient) -> ActiveModel | None:
-    """Return the freshly-loaded active model, or None if Freki has none."""
+async def fetch_active(
+    client: httpx.AsyncClient, loaded: ActiveModel | None = None
+) -> ActiveModel | None:
+    """Return the active model, or None if Freki has none.
+
+    Returns ``loaded`` itself when it is still the active one, without
+    downloading it again: a stored model never changes. Refuses a model over
+    ``MAX_MODEL_BYTES`` before downloading it, since loading it could take
+    more memory than Völva is given.
+    """
     meta_resp = await client.get("/api/models/active")
     if meta_resp.status_code == 404:
         return None
     meta_resp.raise_for_status()
     meta = meta_resp.json()
+    if loaded is not None and meta["id"] == loaded.id:
+        return loaded
 
     fc = FeatureConfig.model_validate(meta["feature_config"])
     if fc.version != FEATURE_VERSION:
         raise ModelLoadError(
             f"model {meta['id']} feature_config.version={fc.version} "
             f"but this Völva build is at {FEATURE_VERSION}"
+        )
+
+    if meta["size_bytes"] > MAX_MODEL_BYTES:
+        raise ModelLoadError(
+            f"model {meta['id']} is {meta['size_bytes'] / 2**20:.0f} MiB, over the "
+            f"{MAX_MODEL_BYTES // 2**20} MiB limit"
         )
 
     data_resp = await client.get(f"/api/models/{meta['id']}/data")
@@ -98,7 +115,7 @@ async def refresh_loop(
 ) -> None:
     while not stop.is_set():
         try:
-            latest = await fetch_active(client)
+            latest = await fetch_active(client, holder.current)
         except httpx.HTTPError as exc:
             log.warning("model.refresh_fetch_failed", error=str(exc))
         except ModelLoadError as exc:
