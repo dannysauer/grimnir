@@ -8,19 +8,18 @@ Requires the ``features`` optional extra on ``csi-models``.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Self
+from typing import Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .features import FEATURE_VERSION, FeatureConfig
+from .fields import RoomName, Timestamp
 
 ModelType = Literal["random_forest"]
 
 DEFAULT_WINDOW_SIZE = 50  # about 5 s of CSI at 10 Hz beacons
 DEFAULT_MIN_WINDOWS_PER_ROOM = 10
 MAX_ROOMS = 32
-
-RoomName = Annotated[str, StringConstraints(min_length=1, max_length=64)]
 
 
 class RandomForestParams(BaseModel):
@@ -56,8 +55,8 @@ class JobSpec(BaseModel):
     model_type: ModelType = "random_forest"
     hyperparams: RandomForestParams = Field(default_factory=RandomForestParams)
     feature_config: FeatureConfig = Field(default_factory=FeatureConfig)
-    time_start: AwareDatetime
-    time_end: AwareDatetime
+    time_start: Timestamp
+    time_end: Timestamp
     rooms: list[RoomName] = Field(min_length=2, max_length=MAX_ROOMS)
     min_windows_per_room: int = Field(default=DEFAULT_MIN_WINDOWS_PER_ROOM, ge=2, le=100_000)
 

@@ -48,7 +48,7 @@ class FrameGuardMiddleware:
     Browsers enforce every CSP header they receive, so a route's policy can't
     switch framing protection off. Plain ASGI, so streamed responses pass
     through untouched. Unhandled-exception 500s are produced outside all
-    middleware and don't carry these headers; their body is plain text.
+    middleware and don't carry these headers; their body is JSON.
     """
 
     def __init__(self, app: ASGIApp, frame_ancestors: str = DENY_ALL) -> None:

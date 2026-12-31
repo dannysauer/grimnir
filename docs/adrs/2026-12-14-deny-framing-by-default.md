@@ -54,3 +54,8 @@ No headers. Any site can frame the dashboard and `/docs`.
 
 Simpler, and stricter. It blocks a Home Assistant iframe panel with no way
 to allow it short of a code change.
+
+## Corrections
+
+- 2026-12-31: an unhandled-exception 500 now has a JSON body, not plain text.
+  A browser doesn't render it as a page, so the decision is unchanged.

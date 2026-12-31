@@ -10,11 +10,13 @@ configurable interval; Hlidskjalf lists them to show which daemons are online.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 
 from csi_models import TrainingDaemon
+from csi_models.fields import JsonObject, ShortText
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, IPvAnyAddress, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
@@ -27,11 +29,22 @@ router = APIRouter()
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
 
 
+MAX_CAPABILITIES_LENGTH = 8192
+
+
 class DaemonHeartbeat(BaseModel):
-    name: str
-    host: str
-    ip_address: str | None = None
-    capabilities: dict = Field(default_factory=dict)
+    name: ShortText
+    host: ShortText
+    ip_address: IPvAnyAddress | None = None
+    capabilities: JsonObject = Field(default_factory=dict)
+
+    @field_validator("capabilities")
+    @classmethod
+    def small_capabilities(cls, value: dict) -> dict:
+        """Refuse more than a short description, or a number JSON can't hold."""
+        if len(json.dumps(value, allow_nan=False)) > MAX_CAPABILITIES_LENGTH:
+            raise ValueError(f"must be at most {MAX_CAPABILITIES_LENGTH} characters of JSON")
+        return value
 
 
 class DaemonOut(BaseModel):
@@ -66,19 +79,20 @@ async def heartbeat(
     session: SessionDep,
     _: None = Depends(require_ml_control_secret),
 ):
+    ip_address = None if body.ip_address is None else str(body.ip_address)
     stmt = (
         insert(TrainingDaemon)
         .values(
             name=body.name,
             host=body.host,
-            ip_address=body.ip_address,
+            ip_address=ip_address,
             capabilities=body.capabilities,
         )
         .on_conflict_do_update(
             index_elements=["name"],
             set_={
                 "host": body.host,
-                "ip_address": body.ip_address,
+                "ip_address": ip_address,
                 "capabilities": body.capabilities,
                 "last_seen": func.now(),
             },

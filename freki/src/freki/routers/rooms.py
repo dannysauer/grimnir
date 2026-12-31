@@ -13,11 +13,13 @@ DELETE /api/rooms/{name}      delete a room (409 if labels reference it)
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Annotated
 
 import structlog
 from csi_models import CsiSample, Room
+from csi_models.fields import MAX_ROOM_NAME_LENGTH, StorableText
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,12 +32,13 @@ router = APIRouter()
 log = structlog.get_logger(__name__)
 
 
-# A room name is also a prediction key and a training class, and those limit
-# it to this length, so a room can't be created that couldn't be predicted.
-MAX_ROOM_NAME_LENGTH = 64
+# The range of the SMALLINT column.
+Floor = Annotated[int, Field(ge=-(2**15), le=2**15 - 1)]
 
 
 def _check_room_name(name: str) -> str:
+    # A room name is also a prediction key and a training class, which have the
+    # same limit, so a room can't be created that couldn't be predicted.
     name = name.strip()
     if not name:
         raise ValueError("name must not be empty")
@@ -56,8 +59,8 @@ class RoomOut(BaseModel):
 
 
 class RoomCreate(BaseModel):
-    name: str
-    floor: int = 0
+    name: StorableText
+    floor: Floor = 0
 
     @field_validator("name")
     @classmethod
@@ -66,8 +69,8 @@ class RoomCreate(BaseModel):
 
 
 class RoomUpdate(BaseModel):
-    name: str | None = None
-    floor: int | None = None
+    name: StorableText | None = None
+    floor: Floor | None = None
 
     @field_validator("name")
     @classmethod
@@ -126,7 +129,7 @@ async def create_room(body: RoomCreate, session: SessionDep):
 
 
 @router.patch("/{room_name}", response_model=RoomOut)
-async def update_room(room_name: str, body: RoomUpdate, session: SessionDep):
+async def update_room(room_name: StorableText, body: RoomUpdate, session: SessionDep):
     if body.name is not None:
         # A rename rewrites labels, so it takes the label-change lock before
         # touching the room row, as label changes do (#105).
@@ -201,7 +204,7 @@ async def update_room(room_name: str, body: RoomUpdate, session: SessionDep):
 
 
 @router.delete("/{room_name}", status_code=204)
-async def delete_room(room_name: str, session: SessionDep):
+async def delete_room(room_name: StorableText, session: SessionDep):
     result = await session.execute(select(Room).where(Room.name == room_name))
     room = result.scalar_one_or_none()
     if room is None:

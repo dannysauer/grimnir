@@ -13,8 +13,8 @@ from being lost.
 
 Query params
 ------------
-time_start : ISO-8601, required
-time_end   : ISO-8601, required; must be > time_start
+time_start : ISO-8601 with a time zone, required
+time_end   : ISO-8601 with a time zone, required; must be > time_start
 rooms      : comma-separated list, 1..32 entries
 cursor     : opaque base64 string returned by the previous page, or omitted
 page_size  : 1..5000 (default 500)
@@ -37,12 +37,14 @@ from typing import Annotated
 
 import structlog
 from csi_models import CsiSample, TrainingSample
+from csi_models.fields import INT32_MAX, StorableText, Timestamp
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select, tuple_
 from sqlalchemy.exc import DBAPIError
 
 from ..db import SessionDep
+from ..errors import ApiError
 from ..training_samples_access import is_training_samples_permission_error
 
 router = APIRouter()
@@ -86,7 +88,6 @@ def _encode_cursor(time: datetime, receiver_id: int, transmitter_mac: str) -> st
 
 
 _MAX_CURSOR_MAC_LENGTH = 64
-_INT32_MAX = 2**31 - 1
 
 
 def _decode_cursor(cursor: str) -> tuple[datetime, int, str | None]:
@@ -110,15 +111,18 @@ def _decode_cursor(cursor: str) -> tuple[datetime, int, str | None]:
             raise ValueError("t is out of range")
         if isinstance(receiver_id, bool) or not isinstance(receiver_id, int):
             raise ValueError("r must be an integer")
-        if not 0 <= receiver_id <= _INT32_MAX:
+        if not 0 <= receiver_id <= INT32_MAX:
             raise ValueError("r is out of range")
         if mac is not None and (
             not isinstance(mac, str) or len(mac) > _MAX_CURSOR_MAC_LENGTH or not mac.isprintable()
         ):
             raise ValueError("m must be a short printable string")
         return parsed_time, receiver_id, mac
-    except (ValueError, KeyError, TypeError) as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid cursor: {exc}") from exc
+    except (ValueError, KeyError, TypeError, RecursionError) as exc:
+        # Python's own message can quote the cursor, so it stays in the traceback.
+        raise ApiError(
+            422, "invalid_cursor", "cursor must be a next_cursor from an earlier page"
+        ) from exc
 
 
 def _training_query(
@@ -162,9 +166,9 @@ def _training_query(
 @router.get("", response_model=TrainingDataPage)
 async def get_training_data(
     session: SessionDep,
-    time_start: datetime,
-    time_end: datetime,
-    rooms: Annotated[str, Query(min_length=1)],
+    time_start: Timestamp,
+    time_end: Timestamp,
+    rooms: Annotated[StorableText, Query(min_length=1)],
     cursor: str | None = None,
     page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
 ):

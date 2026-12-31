@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi import HTTPException
+from freki.ml_auth import secrets_match
 from freki.routers import models
 
 from freki import ml_auth
@@ -51,3 +52,14 @@ def test_ml_control_secret_rejects_missing_or_wrong_header(
 def test_ml_control_secret_accepts_correct_header(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ml_auth, "ML_CONTROL_SHARED_SECRET", "expected-secret")
     ml_auth.require_ml_control_secret("expected-secret")
+
+
+@pytest.mark.parametrize("provided", ["caf\xe9", None, "", "wrong"])
+def test_a_wrong_secret_is_refused_whatever_its_characters(provided: str | None) -> None:
+    assert not secrets_match(provided, "right")
+    assert secrets_match("right", "right")
+
+
+def test_a_secret_outside_ascii_works() -> None:
+    # Starlette decodes the UTF-8 bytes a client sends as Latin-1.
+    assert secrets_match("café".encode().decode("latin-1"), "café")

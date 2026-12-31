@@ -86,8 +86,12 @@ async def test_an_oversized_upload_is_refused_unread(path: str) -> None:
     too_big = {**MULTIPART, "content-length": str(MAX_UPLOAD_BODY_BYTES + 1)}
 
     assert await _post(too_big, path) == (413, False)
-    # At the limit it is read, and found to lack every field.
-    assert await _post(FITS, path) == (422, True)
+
+
+async def test_an_upload_at_the_limit_is_read() -> None:
+    assert await _post(FITS) == (422, True)  # it lacks every field
+    # Only the documented path gets the large limit.
+    assert await _post(FITS, "/api/models\n") == (413, False)
 
 
 @pytest.mark.parametrize(

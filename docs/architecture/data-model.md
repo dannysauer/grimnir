@@ -30,7 +30,7 @@ missing migrations `003` and `005`, so don't rely on them
 | `csi_samples` | hypertable | One row per CSI packet: receiver, transmitter MAC, RSSI, channel, bandwidth, amplitude and phase arrays, and a nullable room `label`. |
 | `csi_variance_1min` | continuous aggregate | Per-minute sample count, average RSSI, and RSSI standard deviation for each receiver, for the dashboard charts. |
 | `rooms` | table | The rooms a label may name, with a floor number. The room name is the primary key. |
-| `labels` | table | Time ranges a person marked as "this room, this many occupants", with optional notes. |
+| `labels` | table | Time ranges a person marked as "this room, this many occupants", with optional notes. The count can't be negative. |
 | `training_samples` | hypertable | A copy of every labeled `csi_samples` row, with no retention policy. |
 | `training_daemons` | table | One row per Nornir instance, updated by its heartbeat. |
 | `training_jobs` | table | The job queue: spec, status, claiming daemon, claim token, heartbeat, and error. Each job has an attempt number, 1 unless the reaper queued it as a retry, and a retry records the id of the job it retries. |

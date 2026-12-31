@@ -68,3 +68,32 @@ def test_run_migrations_refuses_a_checksum_mismatch(
 
     with pytest.raises(RuntimeError, match="Migration 001 checksum mismatch"):
         run_migrations(url)
+
+
+def test_migration_010_corrects_negative_occupant_counts(
+    make_database: Callable[[], str], to_sync_dsn: Callable[[str], str]
+) -> None:
+    """A row the new constraint would refuse can't stop an upgrade, or be stuck after it."""
+    url = make_database()
+    run_migrations(url)
+    dsn = to_sync_dsn(url)
+    with psycopg2.connect(dsn) as conn, conn.cursor() as cursor:
+        # Put the database back to how it was before migration 010.
+        cursor.execute("ALTER TABLE labels DROP CONSTRAINT labels_occupants_not_negative")
+        cursor.execute("DELETE FROM schema_migrations WHERE version LIKE '010%'")
+        assert cursor.rowcount == 1
+        cursor.execute("INSERT INTO rooms (name) VALUES ('test room')")
+        cursor.execute(
+            "INSERT INTO labels (time_start, time_end, room, occupants) VALUES "
+            "(now(), now() + interval '1 minute', 'test room', -3), "
+            "(now(), now() + interval '1 minute', 'test room', 2)"
+        )
+    conn.close()
+
+    run_migrations(url)
+
+    with psycopg2.connect(dsn) as conn, conn.cursor() as cursor:
+        cursor.execute("SELECT occupants FROM labels ORDER BY id")
+        assert [row[0] for row in cursor.fetchall()] == [0, 2]
+        cursor.execute("UPDATE rooms SET name = 'renamed' WHERE name = 'test room'")
+    conn.close()

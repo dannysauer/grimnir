@@ -142,6 +142,7 @@ them with a new one.
 - [Give each prediction an explicit state and an expiry](../adrs/2026-12-16-prediction-state-and-expiry.md)
 - [Score models on held-out sessions, and upload one fitted on everything](../adrs/2026-12-16-score-models-on-held-out-sessions.md)
 - [Bound a model's size at every step, and give each ML service a memory limit](../adrs/2026-12-30-bound-model-size-end-to-end.md)
+- [Refuse bad input as bad input, with an error code that doesn't change](../adrs/2026-12-31-refuse-bad-input-with-stable-error-codes.md)
 
 ## Open questions
 
