@@ -48,7 +48,7 @@ by default. Enable them with `prometheus.serviceMonitor.enabled` and
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
-| `volva_predictions_served_total` | counter | none | Predictions published to Freki. |
+| `volva_predictions_served_total` | counter | none | Prediction envelopes published to Freki, counting each republish of an unchanged one. |
 | `volva_prediction_errors_total` | counter | `stage` (`row`, `extract`, `predict`, `publish`) | Inference failures, by stage. |
 | `volva_inference_duration_seconds` | histogram | none | Time spent on each prediction. |
 | `volva_active_model_age_seconds` | gauge | none | Seconds since the loaded model was created in Freki, or `0` when none is loaded. |

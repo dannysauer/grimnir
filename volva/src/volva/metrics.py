@@ -6,7 +6,7 @@ from prometheus_client import Counter, Gauge, Histogram
 
 predictions_served = Counter(
     "volva_predictions_served_total",
-    "Predictions pushed to Freki /api/predictions/current",
+    "Prediction envelopes pushed to Freki /api/predictions/current, republishes included",
 )
 
 prediction_errors = Counter(
