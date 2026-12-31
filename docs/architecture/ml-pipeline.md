@@ -89,7 +89,10 @@ It refuses a model whose `feature_config.version` differs from its own
 `FEATURE_VERSION`, and keeps serving the previous model when a refresh fails.
 
 It follows `/api/csi-stream` and keeps a sliding window per receiver. Each
-full window yields one predicted room for that receiver. Völva keeps the last
+full window yields one predicted room for that receiver. When CSI arrives
+faster than the stream sends it, Freki skips the older rows and Völva isn't
+told, so a window can span a gap. The features are means and variances, so
+the window still works; it just covers more time. Völva keeps the last
 five predictions per receiver, takes each receiver's most common one, and
 reports `human_count: 1` for every room that some receiver chose and `0` for
 the rest.
