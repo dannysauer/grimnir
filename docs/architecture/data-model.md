@@ -33,7 +33,7 @@ missing migrations `003` and `005`, so don't rely on them
 | `labels` | table | Time ranges a person marked as "this room, this many occupants", with optional notes. |
 | `training_samples` | hypertable | A copy of every labeled `csi_samples` row, with no retention policy. |
 | `training_daemons` | table | One row per Nornir instance, updated by its heartbeat. |
-| `training_jobs` | table | The job queue: spec, status, claiming daemon, claim token, heartbeat, and error. |
+| `training_jobs` | table | The job queue: spec, status, claiming daemon, claim token, heartbeat, and error. Each job has an attempt number, 1 unless the reaper queued it as a retry, and a retry records the id of the job it retries. |
 | `trained_models` | table | Model metadata, metrics, `feature_config`, and the serialized model itself. At most one row is active. |
 | `current_predictions` | table | A single row holding the latest prediction envelope. |
 | `schema_migrations` | table | Applied migration versions and checksums. |

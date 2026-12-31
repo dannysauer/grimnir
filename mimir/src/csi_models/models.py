@@ -182,6 +182,11 @@ class TrainingJob(Base):
         ForeignKey("training_daemons.id", ondelete="SET NULL")
     )
     claim_token: Mapped[str | None] = mapped_column(Text)
+    # 1 for a job someone queued; the reaper's copy of a stale job adds one.
+    attempt: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="1")
+    retry_of: Mapped[int | None] = mapped_column(
+        ForeignKey("training_jobs.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

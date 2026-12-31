@@ -51,6 +51,9 @@ services:
       MODEL_UPLOAD_SHARED_SECRET: ${MODEL_UPLOAD_SHARED_SECRET:-}
       ML_CONTROL_SHARED_SECRET: ${ML_CONTROL_SHARED_SECRET:-}
       FRAME_ANCESTORS: ${FRAME_ANCESTORS:-}
+      ORPHAN_CHECK_INTERVAL_S: ${ORPHAN_CHECK_INTERVAL_S:-60}
+      ORPHAN_TIMEOUT_S: ${ORPHAN_TIMEOUT_S:-300}
+      MAX_JOB_ATTEMPTS: ${MAX_JOB_ATTEMPTS:-3}
       # Völva and Nornir reach Freki as "freki"; .env adds the names you use.
       ALLOWED_HOSTS: "freki,${ALLOWED_HOSTS:-}"
     ports:

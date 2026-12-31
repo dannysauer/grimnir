@@ -62,6 +62,8 @@ class JobOut(BaseModel):
     status: JobStatus
     spec: dict
     daemon_id: int | None
+    attempt: int
+    retry_of: int | None
     created_at: datetime
     claimed_at: datetime | None
     heartbeat_at: datetime | None
