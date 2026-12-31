@@ -149,9 +149,10 @@ the largest training job and model Grimnir accepts:
 
 These are ceilings, not reservations. If the host can't spare 4 GiB on top of
 what everything else on it uses, lower Nornir's limit, or a large job can
-still use up the host's memory. A job that needs more than a lowered limit
-gets its container killed instead of failing with a message. Freki then queues
-it again, up to `MAX_JOB_ATTEMPTS` runs, so cancel it and submit a smaller one.
+still use up the host's memory. On Docker, a job that needs more than a
+lowered limit fails with a message that says so. Kubernetes 1.28 and later
+usually kills the whole Nornir container instead, and Freki queues the job
+again, up to `MAX_JOB_ATTEMPTS` runs, so cancel it and submit a smaller one.
 
 To change a limit in Compose, add an override file and pass it with a
 second `-f`:

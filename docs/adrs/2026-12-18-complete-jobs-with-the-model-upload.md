@@ -70,3 +70,10 @@ model for a cancelled job.
 
 That needs a second request that can fail too, and the model is visible to
 anyone listing models between the two.
+
+## Corrections
+
+- 2026-12-31: Nornir can now stop a fit, by killing the process it runs in. See
+  [Train each job in its own process](2026-12-31-train-each-job-in-its-own-process.md).
+  A cancel can still land after the last heartbeat, so the decision is
+  unchanged.

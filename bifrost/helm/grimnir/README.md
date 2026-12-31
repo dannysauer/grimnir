@@ -171,7 +171,7 @@ Common values:
 | `nornir.replicaCount` | `1` | Nornir replicas. Job claims are race-safe. |
 | `nornir.resources` | Requests 256Mi, limit 4Gi of memory | Leaves room for the largest job Nornir accepts; a lower limit can get a valid job killed. |
 | `nornir.service.port` | `8001` | Nornir metrics service port. |
-| `nornir.env` | See `values.yaml` | Nornir polling, heartbeat, metrics, and logging variables. |
+| `nornir.env` | See `values.yaml` | Nornir polling, heartbeat, training time limit, metrics, and logging variables. |
 | `volva.replicaCount` | `1` | Volva replicas. Keep at one writer for current predictions. |
 | `volva.resources` | Requests 256Mi, limit 2Gi of memory | Leaves room to load the largest model while the previous one still serves. |
 | `volva.service.port` | `8002` | Volva health and metrics service port. |

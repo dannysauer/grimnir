@@ -135,3 +135,7 @@ learn from the held-out sessions, which with this little data is a real loss.
   when more than a quarter of its windows aren't in the most common layout.
   See [Bound a model's size at every step](2026-12-30-bound-model-size-end-to-end.md).
   The decision on scoring is unchanged.
+- 2026-12-31: a cancelled job now stops training, a job has a time limit, and
+  Freki stops requeuing a job after `MAX_JOB_ATTEMPTS` runs. See
+  [Train each job in its own process](2026-12-31-train-each-job-in-its-own-process.md).
+  The decision on scoring is unchanged.

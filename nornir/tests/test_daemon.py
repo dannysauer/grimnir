@@ -9,6 +9,7 @@ import httpx
 import pytest
 import structlog
 from nornir.freki_client import FrekiClient, FrekiError
+from nornir.worker import ClaimLostError, TrainedModel
 
 from nornir import main
 
@@ -138,11 +139,11 @@ async def test_a_job_whose_claim_was_lost_uploads_nothing(
 ) -> None:
     monkeypatch.setattr(main, "JOB_HEARTBEAT_S", 0.01)
 
-    async def _slow_run_job(**kwargs: Any) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
+    async def _slow_run_job(**kwargs: Any) -> TrainedModel:
         await asyncio.sleep(0.2)  # long enough for a heartbeat to get 409
-        return b"model", {"accuracy": None}, {"version": 1}
+        return TrainedModel(b"model", {"accuracy": None}, {"version": 1})
 
-    monkeypatch.setattr(main, "run_job", _slow_run_job)
+    monkeypatch.setattr(main, "run_job_in_process", _slow_run_job)
     client = _Client(heartbeat_status=409)
 
     await asyncio.wait_for(
@@ -209,10 +210,10 @@ async def test_a_cancel_near_the_end_of_the_fit_is_seen_before_upload(
 ) -> None:
     monkeypatch.setattr(main, "JOB_HEARTBEAT_S", 60)  # no periodic beat in time
 
-    async def _run_job(**kwargs: Any) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
-        return b"model", {"accuracy": None}, {"version": 1}
+    async def _run_job(**kwargs: Any) -> TrainedModel:
+        return TrainedModel(b"model", {"accuracy": None}, {"version": 1})
 
-    monkeypatch.setattr(main, "run_job", _run_job)
+    monkeypatch.setattr(main, "run_job_in_process", _run_job)
     client = _Client(lost_after=0)
 
     await main._execute_job(client, {"id": 1, "claim_token": "t"}, daemon_id=7)  # type: ignore[arg-type]
@@ -221,16 +222,16 @@ async def test_a_cancel_near_the_end_of_the_fit_is_seen_before_upload(
     assert client.uploads == []
 
 
-async def test_a_lost_job_that_then_fails_training_is_not_reported(
+async def test_a_job_stopped_for_a_lost_claim_is_not_reported(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(main, "JOB_HEARTBEAT_S", 0.01)
 
-    async def _failing_run_job(**kwargs: Any) -> Any:
-        await asyncio.sleep(0.2)
-        raise ValueError("bad data")
+    async def _stopped_run_job(**kwargs: Any) -> Any:
+        await kwargs["lost"].wait()
+        raise ClaimLostError("job 1")
 
-    monkeypatch.setattr(main, "run_job", _failing_run_job)
+    monkeypatch.setattr(main, "run_job_in_process", _stopped_run_job)
     client = _Client(heartbeat_status=409)
 
     await asyncio.wait_for(
@@ -244,10 +245,10 @@ async def test_a_lost_job_that_then_fails_training_is_not_reported(
 async def _run_quick_job(monkeypatch: pytest.MonkeyPatch, client: _Client) -> None:
     monkeypatch.setattr(main, "JOB_HEARTBEAT_S", 60)
 
-    async def _run_job(**kwargs: Any) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
-        return b"model", {"accuracy": None}, {"version": 1}
+    async def _run_job(**kwargs: Any) -> TrainedModel:
+        return TrainedModel(b"model", {"accuracy": None}, {"version": 1})
 
-    monkeypatch.setattr(main, "run_job", _run_job)
+    monkeypatch.setattr(main, "run_job_in_process", _run_job)
     await main._execute_job(client, {"id": 1, "claim_token": "t"}, daemon_id=7)  # type: ignore[arg-type]
 
 

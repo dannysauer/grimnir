@@ -27,7 +27,7 @@ async def test_a_training_data_error_reaches_freki_word_for_word(
     async def _heartbeat(*args: Any) -> None:
         await args[-1].wait()
 
-    monkeypatch.setattr(main, "run_job", _run_job)
+    monkeypatch.setattr(main, "run_job_in_process", _run_job)
     monkeypatch.setattr(main, "_periodic_job_heartbeat", _heartbeat)
     client = _Client()
 
